@@ -249,12 +249,10 @@ export {
     SpiceMsgcDisplayStreamReport,
     SpiceMsgDisplayInvalList,
     SpiceMsgPortInit,
-    registerRsaFromMbFactory,
 } from './spicemsg';
 
 export type {
     Serializable,
-    RsaKey,
     InvalResource,
 } from './spicemsg';
 
@@ -334,6 +332,5 @@ export {
 
 // --- Ticket / RSA ----------------------------------------------------------
 export {
-    createRsaFromMb,
     rsaEncrypt,
 } from './ticket';

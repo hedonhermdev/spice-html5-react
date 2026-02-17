@@ -31,102 +31,17 @@
 import type { SpiceCursorHeader } from './spicetype';
 
 // ---------------------------------------------------------------------------
-// SHA-1 — minimal inline implementation (replaces thirdparty/sha1.js)
+// SHA-1 via Web Crypto API
 //
 // Only used for cursor deduplication hashing; not security-critical.
 // ---------------------------------------------------------------------------
 
-function sha1(input: string): string
+async function sha1(input: string): Promise<string>
 {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(input);
-
-    let h0 = 0x67452301;
-    let h1 = 0xEFCDAB89;
-    let h2 = 0x98BADCFE;
-    let h3 = 0x10325476;
-    let h4 = 0xC3D2E1F0;
-
-    const ml = data.length * 8;
-    // Pre-processing: pad message to 512-bit blocks
-    const padLen = 64 - ((data.length + 9) % 64);
-    const totalLen = data.length + 1 + (padLen === 64 ? 0 : padLen) + 8;
-    const buf = new ArrayBuffer(totalLen);
-    const u8 = new Uint8Array(buf);
-    u8.set(data);
-    u8[data.length] = 0x80;
-    // Length in bits as big-endian 64-bit (we only use low 32 bits for strings < 512MB)
-    const dv = new DataView(buf);
-    dv.setUint32(totalLen - 4, ml, false);
-
-    const w = new Int32Array(80);
-
-    for (let offset = 0; offset < totalLen; offset += 64)
-    {
-        for (let i = 0; i < 16; i++)
-        {
-            w[i] = dv.getInt32(offset + i * 4, false);
-        }
-        for (let i = 16; i < 80; i++)
-        {
-            const x = (w[i - 3]! ^ w[i - 8]! ^ w[i - 14]! ^ w[i - 16]!) | 0;
-            w[i] = (x << 1) | (x >>> 31);
-        }
-
-        let a = h0;
-        let b = h1;
-        let c = h2;
-        let d = h3;
-        let e = h4;
-
-        for (let i = 0; i < 80; i++)
-        {
-            let f: number;
-            let k: number;
-            if (i < 20)
-            {
-                f = (b & c) | ((~b) & d);
-                k = 0x5A827999;
-            }
-            else if (i < 40)
-            {
-                f = b ^ c ^ d;
-                k = 0x6ED9EBA1;
-            }
-            else if (i < 60)
-            {
-                f = (b & c) | (b & d) | (c & d);
-                k = 0x8F1BBCDC;
-            }
-            else
-            {
-                f = b ^ c ^ d;
-                k = 0xCA62C1D6;
-            }
-
-            const temp = (((a << 5) | (a >>> 27)) + f + e + k + w[i]!) | 0;
-            e = d;
-            d = c;
-            c = ((b << 5) | (b >>> 27)) >>> 0;
-            // Rotate left 30
-            c = ((b << 30) | (b >>> 2)) >>> 0;
-            b = a;
-            a = temp;
-        }
-
-        h0 = (h0 + a) | 0;
-        h1 = (h1 + b) | 0;
-        h2 = (h2 + c) | 0;
-        h3 = (h3 + d) | 0;
-        h4 = (h4 + e) | 0;
-    }
-
-    function hex8(v: number): string
-    {
-        return (v >>> 0).toString(16).padStart(8, '0');
-    }
-
-    return hex8(h0) + hex8(h1) + hex8(h2) + hex8(h3) + hex8(h4);
+    const data = new TextEncoder().encode(input);
+    const hashBuffer = await crypto.subtle.digest('SHA-1', data);
+    const bytes = new Uint8Array(hashBuffer);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -137,78 +52,6 @@ export interface CursorData
 {
     header: SpiceCursorHeader;
     data: ArrayBuffer;
-}
-
-// ---------------------------------------------------------------------------
-// ICO/CUR binary header helpers
-// ---------------------------------------------------------------------------
-
-/** ICONDIR header — 6 bytes: reserved(2), type(2)=2 for .cur, count(2)=1 */
-function icondirToBuffer(a: ArrayBuffer, at: number): number
-{
-    const dv = new DataView(a);
-    dv.setUint16(at, 0, true); at += 2;  // reserved
-    dv.setUint16(at, 2, true); at += 2;  // type = 2 (cursor)
-    dv.setUint16(at, 1, true); at += 2;  // count = 1
-    return at;
-}
-
-const ICONDIR_SIZE = 6;
-
-/** ICONDIRENTRY — 16 bytes: width, height, colors, reserved, hotX, hotY, size, offset */
-function icondirEntryToBuffer(
-    a: ArrayBuffer,
-    at: number,
-    width: number,
-    height: number,
-    bytes: number,
-    hotX: number,
-    hotY: number
-): number
-{
-    const dv = new DataView(a);
-    dv.setUint8(at, width); at++;
-    dv.setUint8(at, height); at++;
-    dv.setUint8(at, 0); at++;       // color palette count, unused
-    dv.setUint8(at, 0); at++;       // reserved
-    dv.setUint16(at, hotX, true); at += 2;
-    dv.setUint16(at, hotY, true); at += 2;
-    dv.setUint32(at, bytes, true); at += 4;
-    dv.setUint32(at, at + 4, true); at += 4;  // offset to image data
-    return at;
-}
-
-const ICONDIRENTRY_SIZE = 16;
-
-/**
- * Create a percent-encoded ICO/CUR directory header string.
- *
- * This is prepended to the PNG data to form a complete .cur file that can
- * be used with CSS `url()` on browsers that support it.
- */
-function createIcondir(
-    width: number,
-    height: number,
-    bytes: number,
-    hotX: number,
-    hotY: number
-): string
-{
-    const totalSize = ICONDIR_SIZE + ICONDIRENTRY_SIZE;
-    const mb = new ArrayBuffer(totalSize);
-    let at = icondirToBuffer(mb, 0);
-    at = icondirEntryToBuffer(mb, at, width, height, bytes, hotX, hotY);
-
-    const u8 = new Uint8Array(mb);
-    let str = "";
-    for (let i = 0; i < at; i++)
-    {
-        str += "%";
-        if (u8[i]! < 16)
-            str += "0";
-        str += u8[i]!.toString(16);
-    }
-    return str;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,9 +99,9 @@ function addCursor(hash: string, value: string): void
 
 /**
  * Record an unknown cursor and log instructions for creating a static
- * .cur file to avoid simulation on future loads.
+ * cursor file to avoid simulation on future loads.
  */
-function unknownCursor(hash: string, curdata: string): void
+function unknownCursor(hash: string, dataUrl: string): void
 {
     if (!warned)
     {
@@ -278,19 +121,13 @@ function unknownCursor(hash: string, curdata: string): void
 
     if (!unknownCursors[hash])
     {
-        unknownCursors[hash] = curdata;
+        unknownCursors[hash] = dataUrl;
         console.log(
             'Unknown cursor. Simulation required. To avoid simulation for this cursor, ' +
             'create and include a custom javascript file, and add the following line:'
         );
         console.log(
-            'SpiceSimulateCursor.addCursor("' + hash + '", "<your filename here>.cur");'
-        );
-        console.log(
-            'And then run following command, redirecting output into <your filename here>.cur:'
-        );
-        console.log(
-            'php -r "echo urldecode(\'' + curdata + '\');"'
+            'SpiceSimulateCursor.addCursor("' + hash + '", "<your cursor url here>");'
         );
     }
 }
@@ -343,20 +180,20 @@ export interface CursorOwner
  * @param owner    - The cursor channel connection (stores simulated cursor state)
  * @param cursor   - Cursor data with header and pixel data
  * @param screen   - The screen HTML element
- * @param pngstr   - Percent-encoded PNG string (from createRgbaPng)
+ * @param dataUrl  - PNG data URI string (from createRgbaPng)
  */
-function simulateCursor(
+async function simulateCursor(
     owner: CursorOwner,
     cursor: CursorData,
     screen: HTMLElement,
-    pngstr: string
-): void
+    dataUrl: string
+): Promise<void>
 {
     if (typeof document === 'undefined')
         return;
 
-    const cursorSha = sha1(
-        pngstr + ' ' + cursor.header.hotSpotX + ' ' + cursor.header.hotSpotY
+    const cursorSha = await sha1(
+        dataUrl + ' ' + cursor.header.hotSpotX + ' ' + cursor.header.hotSpotY
     );
 
     // Try pre-loaded cursor cache
@@ -369,16 +206,7 @@ function simulateCursor(
 
     if (typeof window !== 'undefined' && window.getComputedStyle(screen, null).cursor === 'auto')
     {
-        unknownCursor(
-            cursorSha,
-            createIcondir(
-                cursor.header.width,
-                cursor.header.height,
-                cursor.data.byteLength,
-                cursor.header.hotSpotX,
-                cursor.header.hotSpotY
-            ) + pngstr
-        );
+        unknownCursor(cursorSha, dataUrl);
 
         screen.style.cursor = 'none';
 
@@ -403,7 +231,7 @@ function simulateCursor(
             owner.simulatedCursor = img;
         }
 
-        owner.simulatedCursor.src = 'data:image/png,' + pngstr;
+        owner.simulatedCursor.src = dataUrl;
 
         owner.simulatedCursor.spiceHotX = cursor.header.hotSpotX;
         owner.simulatedCursor.spiceHotY = cursor.header.hotSpotY;

@@ -59,29 +59,10 @@ export interface Serializable {
 }
 
 // ---------------------------------------------------------------------------
-// Type for the RSA public key object returned by create_rsa_from_mb.
-// This will be fully typed when ticket.ts is implemented (US-007).
+// No RSA factory needed — Web Crypto API accepts raw DER (SPKI) bytes
+// directly via crypto.subtle.importKey("spki", ...).  SpiceLinkReply now
+// stores the raw DER public key as an ArrayBuffer.
 // ---------------------------------------------------------------------------
-
-export interface RsaKey {
-    encrypt(text: string): string;
-}
-
-/**
- * Factory function type for creating RSA keys from a message buffer.
- * Registered at runtime to avoid circular dependency with ticket.ts.
- */
-type RsaFromMbFactory = (mb: ArrayBuffer, at: number) => RsaKey;
-
-let rsaFromMbFactory: RsaFromMbFactory | null = null;
-
-/**
- * Register the RSA factory so SpiceLinkReply can create RSA key instances
- * without directly importing ticket.ts.
- */
-export function registerRsaFromMbFactory(factory: RsaFromMbFactory): void {
-    rsaFromMbFactory = factory;
-}
 
 // ---------------------------------------------------------------------------
 // SpiceLinkHeader
@@ -198,7 +179,8 @@ export class SpiceLinkMess implements Serializable {
 
 export class SpiceLinkReply {
     error: number = 0;
-    pubKey: RsaKey | null = null;
+    /** Raw DER-encoded SPKI public key bytes from the server. */
+    pubKeyDer: ArrayBuffer | null = null;
     commonCaps: number[] = [];
     channelCaps: number[] = [];
 
@@ -213,10 +195,9 @@ export class SpiceLinkReply {
         const dv = new DataView(a);
         this.error = dv.getUint32(at, true); at += 4;
 
-        if (!rsaFromMbFactory) {
-            throw new Error('RSA factory not registered. Call registerRsaFromMbFactory() before decoding SpiceLinkReply.');
-        }
-        this.pubKey = rsaFromMbFactory(a, at);
+        // Store the raw DER (SPKI) public key bytes for use with
+        // crypto.subtle.importKey("spki", ...) during ticket encryption.
+        this.pubKeyDer = a.slice(at, at + SPICE_TICKET_PUBKEY_BYTES);
         at += SPICE_TICKET_PUBKEY_BYTES;
 
         const numCommonCaps = dv.getUint32(at, true); at += 4;

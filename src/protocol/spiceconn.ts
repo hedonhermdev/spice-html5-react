@@ -54,15 +54,12 @@ import {
     SpiceMsgcAckSync,
     SpiceMsgNotify,
     Serializable,
-    RsaKey,
 } from './spicemsg';
 
 import { SpiceWireReader, WireOwner } from './wire';
 import { DEBUG, hexdumpBuffer } from '../utils/debug';
 import { WebmConstants } from './webm';
-import { rsaEncrypt, createRsaFromMb } from './ticket';
-import { registerRsaFromMbFactory } from './spicemsg';
-import { RSAKey } from './thirdparty/rsa.js';
+import { rsaEncrypt } from './ticket';
 
 // ---------------------------------------------------------------------------
 // Connection state
@@ -207,28 +204,6 @@ export class SpiceConn implements WireOwner {
         {
             throw new Error("You must specify a uri");
         }
-
-        // Register the RSA factory for SpiceLinkReply deserialization.
-        // Safe to call multiple times — it's an idempotent setter.
-        // The factory casts RSAKey to RsaKey because RSAKey.encrypt returns
-        // string|null while RsaKey.encrypt returns string.  SpiceLinkReply
-        // only stores the key; actual encryption goes through rsaEncrypt()
-        // which accepts RSAKey directly.
-        registerRsaFromMbFactory(
-            (mb: ArrayBuffer, at: number): RsaKey =>
-            {
-                const rsa = createRsaFromMb(mb, at);
-                if (!rsa)
-                {
-                    throw new Error("Failed to parse RSA public key from server link reply");
-                }
-                // RSAKey satisfies RsaKey structurally except for the
-                // encrypt return type (string|null vs string). Since we
-                // never call .encrypt() through the RsaKey interface
-                // (rsaEncrypt uses OAEP padding instead), the cast is safe.
-                return rsa as unknown as RsaKey;
-            }
-        );
 
         this.connectionId = options.connectionId ?? 0;
         this.type = options.type ?? SpiceChannel.MAIN;
@@ -506,28 +481,28 @@ export class SpiceConn implements WireOwner {
             }
             else
             {
-                if (!this.replyLink.pubKey)
+                if (!this.replyLink.pubKeyDer)
                 {
                     this.state = ConnectionState.ERROR;
                     this.reportError(new Error('Error: no public key in server reply'));
                     return;
                 }
-                // pubKey is stored as RsaKey but is actually an RSAKey
-                // instance created by the factory above.  Cast back for
-                // rsaEncrypt which needs access to RSAKey internals (n, e).
-                const encrypted = rsaEncrypt(
-                    this.replyLink.pubKey as unknown as RSAKey,
-                    this.password + String.fromCharCode(0),
-                );
-                if (!encrypted)
-                {
-                    this.state = ConnectionState.ERROR;
-                    this.reportError(new Error('Error: RSA encryption failed'));
-                    return;
-                }
-                this.sendTicket(encrypted);
-                this.state = ConnectionState.TICKET;
-                this.wireReader.request(new SpiceLinkAuthReply().bufferSize());
+                // Encrypt the password using Web Crypto API (async).
+                // The rsaEncrypt function imports the raw DER SPKI key
+                // and performs RSA-OAEP encryption with SHA-1.
+                rsaEncrypt(this.replyLink.pubKeyDer, this.password)
+                    .then((encrypted) =>
+                    {
+                        this.sendTicket(encrypted);
+                        this.state = ConnectionState.TICKET;
+                        this.wireReader.request(new SpiceLinkAuthReply().bufferSize());
+                    })
+                    .catch((err: unknown) =>
+                    {
+                        this.state = ConnectionState.ERROR;
+                        const msg = err instanceof Error ? err.message : String(err);
+                        this.reportError(new Error('RSA encryption failed: ' + msg));
+                    });
             }
         }
         else if (this.state === ConnectionState.TICKET)

@@ -212,14 +212,14 @@ export class SpiceCursorConn extends SpiceConn implements CursorOwner
 
     private setCursor(cursor: CursorData): void
     {
-        const pngstr = createRgbaPng(
+        const dataUrl = createRgbaPng(
             cursor.header.width,
             cursor.header.height,
             cursor.data
         );
 
         const curstr =
-            'url(data:image/png,' + pngstr + ') ' +
+            'url(' + dataUrl + ') ' +
             cursor.header.hotSpotX + ' ' + cursor.header.hotSpotY +
             ', default';
 
@@ -239,7 +239,7 @@ export class SpiceCursorConn extends SpiceConn implements CursorOwner
                 this,
                 cursor,
                 screen,
-                pngstr
+                dataUrl
             );
         }
     }

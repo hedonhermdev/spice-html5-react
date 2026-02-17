@@ -2,3 +2,7 @@ spice-html5.spec
 node_modules/
 dist/
 *.tgz
+.agents/
+prompt.md
+ralph.sh
+tasks/
