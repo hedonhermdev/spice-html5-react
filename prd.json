@@ -302,7 +302,7 @@
         "Typecheck passes"
       ],
       "priority": 19,
-      "passes": false,
+      "passes": true,
       "notes": "Extends US-017. Depends on US-011 (WebM)."
     },
     {

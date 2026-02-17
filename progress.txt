@@ -231,4 +231,24 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The logDraw method uses a structural DrawData interface rather than importing concrete SpiceCopy/SpiceFill types to avoid coupling debug output to specific message shapes
 ---
 
+## US-019: Display channel — VP8 and MJPEG video streaming
+- **Status:** PASS
+- **Commit:** 3b2fe3a feat: [US-019] - Display channel — VP8 and MJPEG video streaming
+- **Files modified:** src/protocol/display.ts (+801 lines)
+- **What was done:**
+  - Replaced 6 stream handler stubs with full implementations
+  - VP8 streaming: MediaSource + SourceBuffer pipeline, WebM header/tracks emission on sourceopen, cluster/block framing via WebmCluster/WebmSimpleBlock, queue-based buffer appending, auto-play with time synchronization
+  - MJPEG streaming: frame-rate control (30fps default), JPEG data URI construction, async Image.onload with surface-exists guard, canvas drawImage at stream dest rect
+  - Stream lifecycle: create (VP8 creates <video>, MJPEG inits counter), data dispatch by codec, clip update, destroy with DOM cleanup
+  - Stream quality reports: accumulates frame stats, sends SpiceMsgcDisplayStreamReport via SpiceMiniData.buildMsg
+  - SSR safety: typeof MediaSource / typeof document guards
+  - Debug: STREAM_DEBUG-gated logging, video event listeners via listenForVideoEvents()
+- **Learnings for future iterations:**
+  - Uint8Array.buffer returns ArrayBufferLike (not ArrayBuffer); use .slice().buffer as ArrayBuffer to get a guaranteed ArrayBuffer for WebmSimpleBlock
+  - WebmSimpleBlock constructor takes (timecode, data: ArrayBuffer, keyframe: boolean) — data must be ArrayBuffer not Uint8Array
+  - relativeNow() lives on SpiceMainConn (accessed via this.parent with type assertion)
+  - SpiceMsgcDisplay.STREAM_REPORT (value 102) is the client-to-server message type for stream reports
+  - Stream message classes: SpiceMsgDisplayStreamCreate has .id, .surfaceId, .codecType, .streamWidth, .streamHeight, .dest, .clip; SpiceMsgDisplayStreamData has .base (SpiceStreamDataHeader with .id, .multiMediaTime) and .data (Uint8Array)
+---
+
 
