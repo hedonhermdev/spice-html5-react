@@ -222,7 +222,7 @@
         "Typecheck passes"
       ],
       "priority": 14,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-002, US-004, US-006, US-007. This is the foundation for all channel classes."
     },
     {

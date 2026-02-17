@@ -17,36 +17,48 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Use `Serializable` interface (toBuffer/bufferSize) from spicemsg.ts for all client-to-server messages
 - Keep message data classes pure (no DOM event coupling); event extraction belongs in channel implementations
 - Use minimal interfaces (e.g., WireOwner) instead of importing concrete classes to break circular dependencies between protocol modules
-- Vendored thirdparty JS files go in src/protocol/thirdparty/ with companion .d.ts declaration files; tsconfig has allowJs:true, checkJs:false
+- RSAKey (thirdparty) and RsaKey (spicemsg interface) are structurally incompatible due to `encrypt` return types; use `as unknown as RsaKey` when registering the factory and `as unknown as RSAKey` when calling rsaEncrypt
+- Use `SpiceMsgcDisplay.INIT` (value 101) for display init messages — don't compute from unrelated constants
+- Use `typeof MediaSource !== 'undefined'` instead of `'MediaSource' in window` for SSR safety
+- Use arrow functions for WebSocket event listeners (not `function()`) to avoid needing `this.parent` indirection
+- `setTimeout`/`clearTimeout` (not `window.setTimeout`) for SSR safety and correct TypeScript typing
 - Exclude old src/*.js and src/thirdparty/ from tsconfig to avoid declaration emit errors from legacy code
 - For codec modules (quic, lz), `noUncheckedIndexedAccess` requires `!` non-null assertions on all array index access — safe when protocol guarantees valid indices
 - Module-level singleton initialization (e.g., QuicEncoder) runs at import time; use `let` + lazy getter if deferred init is needed
 
 ---
-## Tue Feb 17 2026 - US-012 (PNG helper)
-- Converted src/png.js to src/protocol/png.ts with full type safety
-- Typed structures converted:
-  - `PngIHDR` class: PNG image header chunk (width, height, 8-bit RGBA)
-  - `PngIDAT` class: PNG image data chunk with uncompressed (stored) deflate blocks
-  - `PngIEND` class: PNG image trailer chunk
-  - `Adler32` class: Adler-32 checksum accumulator for zlib
-- CRC32 logic from RFC 2083 converted with typed functions:
-  - `makeCrcTable()`, `updateCrc()`, `rfc2083Crc()`, `crc32()`
-  - Lazy CRC table initialization preserved
-- Public API: `createRgbaPng(width, height, bytes)` returns percent-encoded PNG string
-- Replaced `SpiceDataView` with standard `DataView` (per codebase pattern)
-- Used `!` non-null assertions on `Uint8Array` index access (per `noUncheckedIndexedAccess` pattern)
-- Renamed functions to camelCase: `create_rgba_png` → `createRgbaPng`, `buffer_size` → `bufferSize`, `to_buffer` → `toBuffer`
-- Used ES6 class syntax instead of prototypal inheritance
-- Files created: src/protocol/png.ts
-- No `any` types in code
+
+## Tue Feb 17 2026 - US-014 (Base connection class - SpiceConn)
+- Converted src/spiceconn.js to src/protocol/spiceconn.ts as a full ES6 class
+- **ConnectionState** as const object: CONNECTING, START, LINK, TICKET, READY, CLOSING, ERROR
+- **SpiceConnOptions** interface: typed configuration for uri, connectionId, type, chanId, parent, screenId, dumpId, messageId, password, and lifecycle callbacks (onerror, onsuccess, onagent)
+- **SpiceConn class** implements WireOwner interface from wire.ts
+  - Constructor: creates WebSocket, sets up wire reader, registers RSA factory, handles open/error/close events with arrow functions
+  - `sendHdr()`: sends SpiceLinkHeader + SpiceLinkMess with typed common/channel capabilities (AUTH_SELECTION, MINI_HEADER, OPUS, VP8, MJPEG, etc.)
+  - `sendTicket()`: sends SpiceLinkAuthTicket with RSA-OAEP encrypted password
+  - `sendMsg()`: sends SpiceMiniData messages with debug logging
+  - `processInbound()`: full state machine — START (magic check), LINK (caps + RSA key), TICKET (auth verification), READY (mini-header message framing)
+  - `processCommonMessages()`: SET_ACK, PING/PONG, NOTIFY handling
+  - `processMessage()`: dispatches to common + channel-specific handlers with ACK tracking and performance delta logging
+  - `processChannelMessage()`: virtual method for subclass override
+  - `channelType()`: returns human-readable channel name string
+  - `logInfo()`, `logWarn()`, `logErr()`: console + DOM logging with SSR safety (typeof document check)
+  - `knownUnimplemented()`: warning suppression for repeated unimplemented message types
+  - `reportError()`, `reportSuccess()`: delegate to callbacks or throw
+  - `cleanup()`: closes WebSocket, clears timeout, detaches wire reader
+- RSA factory registration bridges RsaKey (interface) and RSAKey (thirdparty class) with safe double-cast
+- Replaced `window.setTimeout`/`window.clearTimeout` with `setTimeout`/`clearTimeout` for SSR safety
+- Replaced `'MediaSource' in window` with `typeof MediaSource !== 'undefined'` for SSR safety
+- Used arrow functions for WebSocket listeners instead of `this.parent` pattern
+- No `any` types
 - Typecheck and build pass
+- Files created: src/protocol/spiceconn.ts
 - **Learnings for future iterations:**
-  - The PNG IDAT chunk uses uncompressed deflate (stored blocks) — the zlib checksum has a known FIXME about imperfect compliance, but works for CSS cursor images
-  - The `~(len)` bitwise complement in the original for deflate NLEN needs masking with `& 0xffff` in TS to produce a valid unsigned 16-bit value
-  - This module has no circular dependency concerns — it's self-contained with no protocol imports
-  - The `createRgbaPng` return value is used as `"data:image/png," + createRgbaPng(...)` in the cursor channel for CSS cursor URLs
-  - CRC table is lazily computed on first use via a module-level `let` flag
+  - The RSA type mismatch (RSAKey.encrypt returns string|null, RsaKey.encrypt returns string) requires double-cast (`as unknown as RsaKey`) when registering the factory; rsaEncrypt() uses OAEP directly so .encrypt() is never called through the interface
+  - Sub-channel classes should extend SpiceConn and override processChannelMessage() — call super constructor with SpiceConnOptions
+  - The SpiceMiniData.bufferSize() returns the static header size (6) when called with no data, which is exactly what wireReader.request() needs for requesting the next header
+  - Display channels send SpiceMsgcDisplayInit immediately after authentication (using SpiceMsgcDisplay.INIT = 101)
+  - WireOwner interface requires: ws (WebSocket), connectionId (number), type (number) — SpiceConn satisfies all three
 ---
 
 ## Tue Feb 17 2026 - US-013 (SpiceArrayBuffer and SpiceDataView helpers)
