@@ -1,0 +1,499 @@
+{
+  "project": "spice-html5-react",
+  "branchName": "ralph/react-typescript-migration",
+  "description": "Migrate spice-html5 to a React + TypeScript component library published as an npm package",
+  "userStories": [
+    {
+      "id": "US-002",
+      "title": "Project structure, TypeScript config, and build setup",
+      "description": "As a developer, I need the project scaffolded with TypeScript strict mode, Vite build config, and the directory structure so that subsequent stories have a foundation to build on.",
+      "acceptanceCriteria": [
+        "tsconfig.json created with strict: true, noUncheckedIndexedAccess: true, target ES2020+, module resolution compatible with Vite",
+        "Path aliases configured: @protocol/, @components/, @hooks/, @utils/, @types/",
+        "Vite library mode config (vite.config.ts) producing ESM (.mjs) and CJS (.cjs) outputs",
+        "package.json with name, version, main (CJS), module (ESM), types, files, peerDependencies (react 18+, react-dom 18+)",
+        "Directory structure created: src/protocol/, src/components/, src/hooks/, src/types/, src/utils/",
+        "src/index.ts entry point created (can be empty placeholder exports)",
+        "React and ReactDOM listed as peerDependencies, not bundled",
+        "npm run build succeeds with no errors",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Protocol enums and constants",
+      "description": "As a developer, I need all SPICE protocol constants from enums.js converted to TypeScript so that other protocol modules can import typed constants.",
+      "acceptanceCriteria": [
+        "All constants from src/enums.js converted to TypeScript enums or as const objects in src/protocol/enums.ts",
+        "Constants organized by subsystem (SPICE_MSG_*, VD_AGENT_*, SPICE_CHANNEL_*, etc.)",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "This is the largest single file (~2000 constants). Focus on faithful conversion, not restructuring."
+    },
+    {
+      "id": "US-003",
+      "title": "Protocol data types (SpiceRect, SpiceImage, etc.)",
+      "description": "As a developer, I need the low-level SPICE data types from spicetype.js converted to TypeScript classes with typed serialization methods.",
+      "acceptanceCriteria": [
+        "All data types from src/spicetype.js converted to TypeScript classes in src/protocol/spicetype.ts",
+        "Each type has typed fromDataView(dv, at, mb) and toBuffer(buffer, offset) methods",
+        "Each type has a typed bufferSize() method",
+        "Binary fields use ArrayBuffer/DataView/Uint8Array with proper types",
+        "No any types except where interfacing with image data blobs",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Depends on US-002 for constant imports."
+    },
+    {
+      "id": "US-004",
+      "title": "Protocol message types",
+      "description": "As a developer, I need all SPICE message classes from spicemsg.js converted to TypeScript with typed serialization.",
+      "acceptanceCriteria": [
+        "All message classes from src/spicemsg.js converted to TypeScript classes in src/protocol/spicemsg.ts",
+        "Each message class has typed fromDataView() and toBuffer() methods",
+        "Message classes reference typed enums from US-002 and data types from US-003",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Depends on US-002, US-003. This is a large file; focus on faithful conversion."
+    },
+    {
+      "id": "US-005",
+      "title": "Utility functions and debug infrastructure",
+      "description": "As a developer, I need utility functions (debug flags, scancode maps, hex dump) converted to TypeScript.",
+      "acceptanceCriteria": [
+        "src/utils.js converted to src/utils/debug.ts with typed DEBUG, STREAM_DEBUG, PLAYBACK_DEBUG, DUMP_DRAWS flags",
+        "Hex dump utility function typed",
+        "src/atKeynames.js converted to src/utils/atKeynames.ts with typed scancode-to-name mapping",
+        "src/code_to_scancode.js converted to src/utils/codeToScancode.ts with typed KeyboardEvent.code-to-scancode mapping",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "WebSocket wire protocol layer",
+      "description": "As a developer, I need the wire protocol layer from wire.js rewritten in TypeScript with typed message framing.",
+      "acceptanceCriteria": [
+        "src/wire.js rewritten as src/protocol/wire.ts",
+        "Typed SpiceWireReader class with binary message framing (SpiceMiniData header parsing)",
+        "ArrayBuffer combine/split operations with typed inputs and outputs",
+        "WebSocket connection wrapper with typed event callbacks (onopen, onmessage, onerror, onclose)",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "Depends on US-002 for message type constants."
+    },
+    {
+      "id": "US-007",
+      "title": "RSA ticket authentication",
+      "description": "As a developer, I need RSA ticket authentication from ticket.js rewritten in TypeScript with the vendored crypto libraries wrapped.",
+      "acceptanceCriteria": [
+        "src/ticket.js rewritten as src/protocol/ticket.ts",
+        "Vendored third-party RSA/BigInteger/SHA1 libraries (src/thirdparty/) copied to src/protocol/thirdparty/ with TypeScript declaration files (.d.ts)",
+        "RSA encryption function accepts typed password string and public key parameters",
+        "Exported ticket creation function returns typed ArrayBuffer",
+        "No any types in ticket.ts itself (thirdparty .d.ts may use any sparingly)",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "Keep vendored JS as-is, just add .d.ts declarations. Do NOT attempt to rewrite jsbn/rsa in TypeScript."
+    },
+    {
+      "id": "US-008",
+      "title": "Bitmap format conversion",
+      "description": "As a developer, I need bitmap format conversion from bitmap.js rewritten in TypeScript.",
+      "acceptanceCriteria": [
+        "src/bitmap.js rewritten as src/protocol/bitmap.ts",
+        "Bitmap-to-ImageData conversion function typed with ArrayBuffer input and ImageData output",
+        "Handles different bit depths and pixel formats from the original",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "QUIC image decompression",
+      "description": "As a developer, I need QUIC image decompression from quic.js rewritten in TypeScript with typed channel state and arithmetic coding.",
+      "acceptanceCriteria": [
+        "src/quic.js rewritten as src/protocol/quic.ts",
+        "Typed channel state, model, and bucket structures",
+        "QUIC RGB, RGBA, and GRAY decompression functions typed",
+        "Arithmetic coding decode operations typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "This is the most complex codec file. Focus on type-safe conversion without changing logic."
+    },
+    {
+      "id": "US-010",
+      "title": "LZ image decompression",
+      "description": "As a developer, I need LZ image decompression from lz.js rewritten in TypeScript.",
+      "acceptanceCriteria": [
+        "src/lz.js rewritten as src/protocol/lz.ts",
+        "LZ_RGB and LZ_RGBA decompression functions typed",
+        "Top-down and bottom-up image orientation handled correctly",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "WebM container construction",
+      "description": "As a developer, I need WebM container construction from webm.js rewritten in TypeScript for audio and VP8 video streaming.",
+      "acceptanceCriteria": [
+        "src/webm.js rewritten as src/protocol/webm.ts",
+        "Typed EBML element construction functions",
+        "WebM header, cluster, and simple block construction typed",
+        "VP8 video frame and Opus audio frame packaging typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "PNG helper",
+      "description": "As a developer, I need the PNG helper module converted to TypeScript.",
+      "acceptanceCriteria": [
+        "src/png.js rewritten as src/protocol/png.ts (if it exists) or handled inline",
+        "Typed PNG construction or parsing functions",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": "Small utility file."
+    },
+    {
+      "id": "US-013",
+      "title": "SpiceArrayBuffer and SpiceDataView helpers",
+      "description": "As a developer, I need the SpiceArrayBuffer and SpiceDataView helper modules converted to TypeScript.",
+      "acceptanceCriteria": [
+        "src/spicearraybuffer.js rewritten as src/protocol/spicearraybuffer.ts",
+        "src/spicedataview.js rewritten as src/protocol/spicedataview.ts",
+        "Custom ArrayBuffer/DataView extensions typed with proper method signatures",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Base connection class (SpiceConn)",
+      "description": "As a developer, I need the base connection class from spiceconn.js rewritten as a TypeScript ES6 class managing WebSocket lifecycle and authentication.",
+      "acceptanceCriteria": [
+        "src/spiceconn.js rewritten as src/protocol/spiceconn.ts using ES6 class syntax (not prototypal inheritance)",
+        "Typed connection states enum: connecting, authenticating, connected, disconnected, error",
+        "Typed event emitter pattern for lifecycle events (onconnect, ondisconnect, onerror)",
+        "Channel link message handling with typed channel capability negotiation",
+        "Clean disconnect/cleanup method that closes WebSocket and clears timers",
+        "Logging methods (logErr, logWarn, logInfo) typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": "Depends on US-002, US-004, US-006, US-007. This is the foundation for all channel classes."
+    },
+    {
+      "id": "US-015",
+      "title": "Main connection channel — core session management",
+      "description": "As a developer, I need the main connection channel rewritten in TypeScript handling session init, channel spawning, and mouse mode.",
+      "acceptanceCriteria": [
+        "src/main.js rewritten as src/protocol/main.ts extending SpiceConn (ES6 class)",
+        "Typed handling of INIT, CHANNELS_LIST, MOUSE_MODE messages",
+        "Sub-channel spawning (display, inputs, cursor, playback, port) with typed channel map",
+        "Connection lifecycle: connect -> authenticate -> init -> spawn channels",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": "Split from the full main.js — VD agent handling is in US-016."
+    },
+    {
+      "id": "US-016",
+      "title": "Main connection channel — VD agent communication",
+      "description": "As a developer, I need the VD agent message handling in the main channel rewritten in TypeScript for resize, clipboard, and file transfer.",
+      "acceptanceCriteria": [
+        "VD agent message queue with typed agent message serialization/deserialization added to main.ts",
+        "AGENT_DATA and AGENT_TOKEN message handling typed",
+        "Monitor configuration (resize) via VD agent with typed messages",
+        "Agent clipboard send/receive with typed clipboard format constants",
+        "File transfer initiation and progress tracking via VD agent typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": "Extends US-015. Depends on US-002 for VD_AGENT_* constants."
+    },
+    {
+      "id": "US-017",
+      "title": "Display channel — connection and surface management",
+      "description": "As a developer, I need the display channel rewritten in TypeScript handling surface create/destroy and image caching.",
+      "acceptanceCriteria": [
+        "src/display.js rewritten as src/protocol/display.ts extending SpiceConn (ES6 class)",
+        "Surface create and destroy with typed surface metadata (id, width, height, format, canvas)",
+        "Image cache with typed cache entries and lookup",
+        "Multiple surface support for off-screen compositing",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": "Split from full display.js — draw operations in US-018, streaming in US-019."
+    },
+    {
+      "id": "US-018",
+      "title": "Display channel — draw operations and image decompression",
+      "description": "As a developer, I need all draw operations (COPY, FILL, ALPHA_BLEND, COPY_BITS) and image decompression dispatch in the display channel typed.",
+      "acceptanceCriteria": [
+        "Draw COPY, FILL, ALPHA_BLEND, COPY_BITS operations implemented in display.ts",
+        "Image decompression dispatch: QUIC, LZ_RGB, JPEG, JPEG_ALPHA, bitmap — calls typed codec modules",
+        "Canvas 2D putImageData/drawImage calls typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": "Extends US-017. Depends on US-009 (QUIC), US-010 (LZ), US-008 (bitmap)."
+    },
+    {
+      "id": "US-019",
+      "title": "Display channel — VP8 and MJPEG video streaming",
+      "description": "As a developer, I need VP8 and MJPEG video streaming via MediaSource API typed in the display channel.",
+      "acceptanceCriteria": [
+        "VP8 stream creation and frame handling via MediaSource API typed",
+        "MJPEG stream handling typed",
+        "Stream start/stop/data lifecycle managed with typed state",
+        "Graceful degradation when MediaSource API is unavailable",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": "Extends US-017. Depends on US-011 (WebM)."
+    },
+    {
+      "id": "US-020",
+      "title": "Keyboard input channel",
+      "description": "As a developer, I need the inputs channel rewritten in TypeScript handling keyboard events and AT scancode translation.",
+      "acceptanceCriteria": [
+        "src/inputs.js keyboard handling rewritten in src/protocol/inputs.ts extending SpiceConn (ES6 class)",
+        "DOM KeyboardEvent.code to AT scancode mapping using typed map from US-005",
+        "Key press and key release SPICE messages sent with correct scancodes",
+        "Modifier key state (Shift, Ctrl, Alt) tracked with typed state object",
+        "Numlock and special key handling preserved",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": "Depends on US-005 for scancode maps, US-014 for base class."
+    },
+    {
+      "id": "US-021",
+      "title": "Mouse input channel",
+      "description": "As a developer, I need mouse input handling rewritten in TypeScript supporting client and server mode.",
+      "acceptanceCriteria": [
+        "Mouse handling in src/protocol/inputs.ts (same file as keyboard, matching original structure)",
+        "Mouse motion, button press, button release messages sent with typed payloads",
+        "Client mode (absolute positioning) and server mode (relative positioning) both supported",
+        "Mouse button mapping (left, middle, right, scroll up, scroll down) typed",
+        "Pointer Lock API integration for server mode mouse capture",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": "Same file as US-020. Can be done together or separately."
+    },
+    {
+      "id": "US-022",
+      "title": "Cursor channel and software cursor",
+      "description": "As a developer, I need the cursor channel and software cursor simulation rewritten in TypeScript.",
+      "acceptanceCriteria": [
+        "src/cursor.js rewritten as src/protocol/cursor.ts extending SpiceConn (ES6 class)",
+        "Cursor types: alpha, mono, color — all rendering logic typed",
+        "Cursor cache with typed cache entries",
+        "src/simulatecursor.js rewritten as src/protocol/simulatecursor.ts",
+        "Cursor hotspot positioning, hide/show/move messages handled",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": "Depends on US-014 for base class."
+    },
+    {
+      "id": "US-023",
+      "title": "Audio playback channel",
+      "description": "As a developer, I need the playback channel rewritten in TypeScript with Opus audio via MediaSource API.",
+      "acceptanceCriteria": [
+        "src/playback.js rewritten as src/protocol/playback.ts extending SpiceConn (ES6 class)",
+        "Opus codec audio via WebM container and MediaSource API typed",
+        "Audio start/stop/data messages handled with typed payloads",
+        "Volume and mute control methods typed",
+        "Graceful degradation when MediaSource API is unavailable",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": "Depends on US-011 (WebM), US-014 (base class)."
+    },
+    {
+      "id": "US-024",
+      "title": "File transfer module",
+      "description": "As a developer, I need the file transfer module rewritten in TypeScript with typed transfer task state machine.",
+      "acceptanceCriteria": [
+        "src/filexfer.js rewritten as src/protocol/filexfer.ts",
+        "Typed transfer task state machine (pending, transferring, completed, failed, cancelled)",
+        "File data chunking logic typed",
+        "Progress tracking with typed callback (bytesTransferred, totalBytes, filename)",
+        "Transfer success/failure/cancel handling typed",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-025",
+      "title": "Resize module",
+      "description": "As a developer, I need the resize module rewritten in TypeScript for dynamic screen resizing via VD agent.",
+      "acceptanceCriteria": [
+        "src/resize.js rewritten as src/protocol/resize.ts",
+        "ResizeObserver-based container monitoring typed",
+        "Monitor configuration message construction typed",
+        "Debounced resize logic to avoid excessive reconfiguration",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-026",
+      "title": "Spice port channel",
+      "description": "As a developer, I need the Spice port channel rewritten in TypeScript.",
+      "acceptanceCriteria": [
+        "src/port.js rewritten as src/protocol/port.ts extending SpiceConn (ES6 class)",
+        "Port open/close/data messages handled with typed payloads",
+        "Typed callback API replacing CustomEvent-based API",
+        "No any types",
+        "Typecheck passes"
+      ],
+      "priority": 26,
+      "passes": false,
+      "notes": "Depends on US-014 for base class."
+    },
+    {
+      "id": "US-027",
+      "title": "Protocol layer barrel export and integration verification",
+      "description": "As a developer, I need the protocol layer to export a clean public API and verify all modules compile together.",
+      "acceptanceCriteria": [
+        "src/protocol/index.ts barrel file exports all public protocol classes and types",
+        "Protocol layer (src/protocol/) has zero React imports",
+        "Protocol layer only depends on browser APIs (Canvas, WebSocket, MediaSource, ArrayBuffer)",
+        "npm run build succeeds with all protocol modules included",
+        "Typecheck passes"
+      ],
+      "priority": 27,
+      "passes": false,
+      "notes": "Integration checkpoint before building React layer."
+    },
+    {
+      "id": "US-028",
+      "title": "React SpiceDisplay component",
+      "description": "As a React developer, I want a SpiceDisplay component that renders a SPICE remote desktop session in my app.",
+      "acceptanceCriteria": [
+        "src/components/SpiceDisplay.tsx created",
+        "Component accepts connection props: host, port, password, token",
+        "Component accepts display props: scale, resize, fitContainer",
+        "Component accepts feature toggle props: enableKeyboard, enableMouse, enableClipboard, enableFileTransfer, enableAudio",
+        "Component accepts audio props: volume, muted",
+        "Component accepts event callbacks: onConnect, onDisconnect, onError, onResize, onClipboard, onFileTransferProgress, onFileTransferComplete, onPortData",
+        "Component accepts className and style props",
+        "Component renders a div containing canvas elements",
+        "Component uses forwardRef for imperative access",
+        "Component handles cleanup on unmount (disconnect, remove listeners, clear timers)",
+        "Component is SSR-safe (no DOM access during server render)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 28,
+      "passes": false,
+      "notes": "Depends on US-027 (protocol layer complete)."
+    },
+    {
+      "id": "US-029",
+      "title": "useSpice hook",
+      "description": "As an advanced React developer, I want a useSpice() hook for full control over the SPICE connection lifecycle.",
+      "acceptanceCriteria": [
+        "src/hooks/useSpice.ts created",
+        "Hook returns connection state: status ('disconnected' | 'connecting' | 'authenticating' | 'connected' | 'error'), error (Error | null)",
+        "Hook returns display state: resolution ({ width, height }), surfaces (count)",
+        "Hook returns control methods: connect(config), disconnect(), sendKeyDown(scancode), sendKeyUp(scancode), sendMouseMove(x, y), sendMouseButton(button, pressed), sendClipboard(text), setResolution(width, height)",
+        "Hook accepts a canvasRef (React ref to canvas or div) for rendering",
+        "Hook manages cleanup when the component using it unmounts",
+        "Hook is SSR-safe (no-op on server)",
+        "Hook can be used independently of SpiceDisplay component",
+        "Typecheck passes"
+      ],
+      "priority": 29,
+      "passes": false,
+      "notes": "Depends on US-027 (protocol layer). Can be done in parallel with US-028."
+    },
+    {
+      "id": "US-030",
+      "title": "Package entry point and final build verification",
+      "description": "As a developer, I need the package entry point to export all public API and verify the final build produces correct ESM, CJS, and type declaration outputs.",
+      "acceptanceCriteria": [
+        "src/index.ts exports SpiceDisplay component, useSpice hook, and relevant types",
+        "npm run build produces ESM (.mjs), CJS (.cjs), and .d.ts files",
+        "Source maps included in build output",
+        "Vendored third-party crypto code is bundled (not external)",
+        "npm pack produces a valid installable tarball",
+        "No any types in public API surface",
+        "Typecheck passes"
+      ],
+      "priority": 30,
+      "passes": false,
+      "notes": "Final integration story. Depends on US-028, US-029."
+    }
+  ]
+}

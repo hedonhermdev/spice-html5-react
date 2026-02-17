@@ -1,0 +1,30 @@
+# Ralph Progress Log
+Started: Tue Feb 17 19:37:24 IST 2026
+---
+
+## Codebase Patterns
+- Use `npm run build` to typecheck AND build (runs `tsc --noEmit && vite build`)
+- Use `npx tsc --noEmit` for typecheck only
+- Vite library mode produces ESM (.mjs) and CJS (.cjs) in dist/
+- Path aliases: @protocol/, @components/, @hooks/, @utils/, @types/ configured in both tsconfig.json and vite.config.ts
+- package.json is NOT gitignored on this branch (unlike master where it's generated from package.json.in)
+- The old JS source files remain in src/ root (e.g., src/enums.js); new TS files go in subdirs (e.g., src/protocol/enums.ts)
+- No test framework beyond vitest being configured; no tests exist yet
+---
+
+## Tue Feb 17 2026 - US-002 (Project structure, TypeScript config, and build setup)
+- Implemented project scaffolding for React + TypeScript migration
+- Files created:
+  - tsconfig.json (strict: true, noUncheckedIndexedAccess: true, ES2020 target, path aliases)
+  - vite.config.ts (library mode, ESM+CJS output, React plugin, dts plugin)
+  - package.json (peerDependencies react 18+, dev deps for TS/Vite/React)
+  - src/index.ts (placeholder entry point)
+  - src/protocol/.gitkeep, src/components/.gitkeep, src/hooks/.gitkeep, src/types/.gitkeep, src/utils/.gitkeep
+- Files modified:
+  - .gitignore (added node_modules/, dist/, *.tgz)
+- **Learnings for future iterations:**
+  - vite-plugin-dts generates .d.ts files alongside the build output
+  - vite CJS Node API deprecation warning is cosmetic and does not affect builds
+  - vitest exits with code 1 when no test files found, which is expected initially
+  - React and react-dom are external in rollup config to avoid bundling them
+---

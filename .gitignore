@@ -1,2 +1,4 @@
 spice-html5.spec
-package.json
+node_modules/
+dist/
+*.tgz
