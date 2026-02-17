@@ -238,7 +238,7 @@
         "Typecheck passes"
       ],
       "priority": 15,
-      "passes": false,
+      "passes": true,
       "notes": "Split from the full main.js — VD agent handling is in US-016."
     },
     {

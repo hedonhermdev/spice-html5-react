@@ -16,7 +16,8 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Replace SpiceDataView polyfill with standard DataView — it was only needed for old Firefox
 - Use `Serializable` interface (toBuffer/bufferSize) from spicemsg.ts for all client-to-server messages
 - Keep message data classes pure (no DOM event coupling); event extraction belongs in channel implementations
-- Use minimal interfaces (e.g., WireOwner) instead of importing concrete classes to break circular dependencies between protocol modules
+- Use minimal interfaces (e.g., WireOwner, SpiceInputsLike) instead of importing concrete classes to break circular dependencies between protocol modules
+- Use factory/registration pattern (`registerChannelFactory`) to allow sub-channel classes to register themselves without circular imports from main.ts
 - RSAKey (thirdparty) and RsaKey (spicemsg interface) are structurally incompatible due to `encrypt` return types; use `as unknown as RsaKey` when registering the factory and `as unknown as RSAKey` when calling rsaEncrypt
 - Use `SpiceMsgcDisplay.INIT` (value 101) for display init messages — don't compute from unrelated constants
 - Use `typeof MediaSource !== 'undefined'` instead of `'MediaSource' in window` for SSR safety
@@ -84,6 +85,37 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The original SpiceArrayBuffer was just a polyfill attached to ArrayBuffer.prototype — TS version exports standalone utility functions instead
   - DataView constructor overloads need care with `ArrayBufferLike` vs `ArrayBuffer` — the `buffer` getter should return `ArrayBufferLike` to avoid type errors with SharedArrayBuffer
   - These modules are self-contained with no protocol imports — no circular dependency concerns
-  - Existing TS protocol code already uses standard DataView directly; these modules are for future channel implementations that may want the convenience wrapper
+   - Existing TS protocol code already uses standard DataView directly; these modules are for future channel implementations that may want the convenience wrapper
+---
+
+## Tue Feb 17 2026 - US-015 (Main connection channel — core session management)
+- Converted src/main.js to src/protocol/main.ts as an ES6 class extending SpiceConn
+- **SpiceMainConn class** — master SPICE connection channel:
+  - `handleInit()`: processes SPICE_MSG_MAIN_INIT — sets session ID, agent tokens, multimedia time, mouse mode, and sends ATTACH_CHANNELS
+  - `handleChannelsList()`: processes SPICE_MSG_MAIN_CHANNELS_LIST — spawns typed sub-channels (display, inputs, cursor, playback, port) using factory pattern
+  - `handleMouseModeMsg()` / `handleMouseMode()`: processes SPICE_MSG_MAIN_MOUSE_MODE — prefers client mode, propagates to inputs channel
+  - `connectAgent()`: sends AGENT_START, announces capabilities, calls onagent callback
+  - `announceAgentCapabilities()`: sends VD_AGENT_ANNOUNCE_CAPABILITIES with MOUSE_STATE, MONITORS_CONFIG, REPLY, CLIPBOARD_SELECTION, CLIPBOARD_BY_DEMAND
+  - `sendAgentMessage()` / `sendAgentMessageQueue()`: token-based flow control for agent messages, chunks messages exceeding VD_AGENT_MAX_DATA_SIZE
+  - `handleAgentToken()`: processes AGENT_TOKEN — adds tokens and flushes queue
+  - `handleAgentData()`: dispatches incoming agent data (ANNOUNCE_CAPABILITIES handled, others stubbed for US-016)
+  - `resizeWindow()`: sends VD_AGENT_MONITORS_CONFIG for guest display resize
+  - `relativeNow()`: computes server-relative time
+  - `stop()`: tears down all sub-channels and main connection
+- **ChannelMap interface**: typed registry for spawned sub-channels (display, inputs, cursor, playback, ports[], extra[])
+- **SpiceInputsLike interface**: minimal interface for inputs channel with mouseMode property, avoids circular deps
+- **Channel factory pattern**: `registerChannelFactory(type, ctor)` — sub-channel classes will call this at module load time to register themselves without circular imports
+- **ChannelConstructor interface**: `new (options: SpiceConnOptions) => SpiceConn` for factory registration
+- All `knownUnimplemented()` calls preserved for migrate, name, UUID messages
+- No `any` types
+- Typecheck and build pass
+- Files created: src/protocol/main.ts
+- Files modified: prd.json (US-015 passes: true)
+- **Learnings for future iterations:**
+  - Use `registerChannelFactory(SpiceChannel.DISPLAY, SpiceDisplayConn)` in each sub-channel module to register with the main channel
+  - SpiceInputsLike interface (mouseMode property) allows the main channel to set mouse mode on the inputs channel without importing the concrete class
+  - The original main.js assigned `this.cursor = new SpicePlaybackConn(conn)` for playback channels — this was a bug in the original; the TS version correctly uses `this.channels.playback`
+  - Agent token flow control: `agentTokens` decrements on each sent message; messages queue in `agentMsgQueue` when tokens are exhausted
+  - The `~0 >>> 0` pattern gives unsigned 32-bit max value (4294967295) for agent start tokens
 ---
 
