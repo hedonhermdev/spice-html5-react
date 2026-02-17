@@ -32,10 +32,6 @@
   "include": ["src"],
   "exclude": [
     "node_modules",
-    "dist",
-    "src/*.js",
-    "src/thirdparty",
-    "src/spicearraybuffer.js",
-    "src/spicedataview.js"
+    "dist"
   ]
 }
