@@ -242,3 +242,24 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The inner loops re-declare `var pixel`, `var pixelm1` in the original JS (hoisted vars); in TS these become `const` in separate scopes (for-loop body vs run-length body)
   - The factory pattern from spicetype.ts (registerSpiceQuicFactory) is how SpiceQuic integrates — will be wired in US-027 barrel export
 ---
+## Tue Feb 17 2026 - US-010 (LZ image decompression)
+- Converted src/lz.js to src/protocol/lz.ts with full type safety
+- Typed functions:
+  - `lzRgb32Decompress(inBuf, at, outBuf, type, defaultAlpha)`: core LZ decompression engine handling both RGB32 (full pixel with BGR→RGB swap) and RGBA (alpha-only pass) modes
+  - `flipImageData(img)`: in-place vertical flip for bottom-up to top-down conversion
+  - `convertSpiceLzToWeb(context, lzImage)`: public entry point supporting LZ_IMAGE_TYPE_RGB32, LZ_IMAGE_TYPE_RGBA (two-pass), and LZ_IMAGE_TYPE_XXXA (alpha-only)
+- Top-down and bottom-up image orientation handled correctly via flipImageData between RGB and alpha passes
+- Uses typed imports: `LzImageType` from enums.ts, `LzRgbHeader` interface from spicetype.ts
+- `noUncheckedIndexedAccess` handled with `!` non-null assertions on all Uint8Array/Uint8ClampedArray index reads
+- BGR → RGB channel swap preserved exactly from original in literal pixel reads
+- Files created: src/protocol/lz.ts
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - LZ decompression is a relatively simple LZ77 variant: back-references + literal runs, all operating at pixel (4-byte) granularity
+  - For RGBA images, decompression is two-pass: first RGB32 pass for color channels, then RGBA pass for alpha only — the `at` return value from the first pass is the starting offset for the second
+  - The flipImageData happens between the two passes (after RGB, before alpha) to ensure alpha references correct pixel positions
+  - LZ_IMAGE_TYPE_XXXA is alpha-only (no RGB pass) — used for JPEG_ALPHA where JPEG provides the color and LZ provides the alpha
+  - The function returns `encoder - 1` (not `encoder`) because the for-loop increments encoder before the loop-exit check
+  - This module has no circular dependency concerns — it only imports enums and the LzRgbHeader interface
+---
