@@ -336,7 +336,7 @@
         "Typecheck passes"
       ],
       "priority": 21,
-      "passes": false,
+      "passes": true,
       "notes": "Same file as US-020. Can be done together or separately."
     },
     {

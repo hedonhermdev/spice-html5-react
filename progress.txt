@@ -272,4 +272,22 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Break codes: single-byte keys use code | 0x80, extended keys use code | 0x8000
 ---
 
+## US-021: Mouse input channel
+- **Status:** PASS
+- **Commit:** d549cdc feat: [US-021] - Mouse input channel
+- **Files modified:** src/protocol/inputs.ts (+193 lines)
+- **What was done:**
+  - Added mouse handler methods to SpiceInputsConn: handleMouseMove, handleMouseDown, handleMouseUp, handleMouseWheel, handleContextMenu
+  - Client mode (absolute) sends SpiceMsgcMousePosition with offsetX/offsetY; server mode (relative) sends SpiceMsgcMouseMotion with movementX/movementY
+  - Motion throttling: skips sends when waitingForAck >= 2 * SPICE_INPUT_MOTION_ACK_BUNCH
+  - Scroll wheel: sends press+release pair for SpiceMouseButton.UP or DOWN
+  - domButtonToSpice() maps DOM button (0/1/2) to SPICE button constants
+  - domButtonsToMask() maps DOM buttons bitmask (1=left, 2=right, 4=middle) to SPICE mask (bit0=left, bit1=middle, bit2=right)
+  - Imported SpiceMouseMode, SpiceMouseButton, SpiceMouseButtonMask, and mouse message classes
+- **Learnings for future iterations:**
+  - DOM MouseEvent.button: 0=left, 1=middle, 2=right; MouseEvent.buttons bitmask: 1=left, 2=right, 4=middle (note right/middle swap vs button!)
+  - Server mode mouse requires Pointer Lock API (document.pointerLockElement); the component layer handles requesting pointer lock, inputs channel just reads movementX/Y
+  - In the original code, mouse handlers were standalone functions with `this` bound to the canvas element; in TS they are proper methods on SpiceInputsConn
+---
+
 
