@@ -144,7 +144,7 @@
         "Typecheck passes"
       ],
       "priority": 9,
-      "passes": false,
+      "passes": true,
       "notes": "This is the most complex codec file. Focus on type-safe conversion without changing logic."
     },
     {

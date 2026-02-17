@@ -19,6 +19,8 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Use minimal interfaces (e.g., WireOwner) instead of importing concrete classes to break circular dependencies between protocol modules
 - Vendored thirdparty JS files go in src/protocol/thirdparty/ with companion .d.ts declaration files; tsconfig has allowJs:true, checkJs:false
 - Exclude old src/*.js and src/thirdparty/ from tsconfig to avoid declaration emit errors from legacy code
+- For codec modules (quic, lz), `noUncheckedIndexedAccess` requires `!` non-null assertions on all array index access — safe when protocol guarantees valid indices
+- Module-level singleton initialization (e.g., QuicEncoder) runs at import time; use `let` + lazy getter if deferred init is needed
 
 ---
 
@@ -202,4 +204,41 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The outer loop condition `offset < height * stride` uses stride (source-based) to control destination iteration — works when stride == 4 * width but may over-iterate with padding
   - `noUncheckedIndexedAccess` requires non-null assertions (`!`) on Uint8Array indexed reads
   - This is a small self-contained module with no circular dependency concerns
+---
+## Tue Feb 17 2026 - US-009 (QUIC image decompression)
+- Converted src/quic.js to src/protocol/quic.ts with full type safety
+- Typed structures converted:
+  - QuicFamily interface with Golomb coding arrays (nGRcodewords, notGRcwlen, notGRprefixmask, notGRsuffixlen, xlatU2L, xlatL2U)
+  - QuicModel class: model parameters (levels, nBuckets, repfirst, firstsize, repnext, mulsize)
+  - QuicBucket class: bestcode tracking and updateModel8bpc with typed counters
+  - QuicFamilyStat class: bucket pointer/buffer arrays with fillModelStructures
+  - QuicChannel class: state, family stats, correlate row, bucket pointers
+  - CommonState class: waitcnt, tabrand PRNG, window model trigger, MEL state
+  - QuicEncoder class: full decoder engine with typed I/O state
+  - CorrelateRow interface: zero value and row array
+  - GolombResult interface: codewordlen and rc return
+- Typed decompression functions:
+  - golombDecoding8bpc, golombCodeLen8bpc: Golomb coding with typed returns
+  - quicRgb32UncompressRow0/Row0Seg: first-row RGB decompression
+  - quicRgb32UncompressRow/RowSeg: subsequent-row RGB with run-length encoding
+  - quicFourUncompressRow0/Row0Seg: first-row alpha channel decompression
+  - quicFourUncompressRow/RowSeg: subsequent-row alpha with run-length encoding
+  - decodeRun: MEL run-length decoding
+  - quicDecode: main dispatcher for RGB32, RGB24, RGBA types
+  - simpleQuicDecode: simple entry point returning Uint8Array
+- SpiceQuic class implementing SpiceQuicData interface from spicetype.ts
+- convertSpiceQuicToWeb function: BGR→RGB conversion with alpha inversion for RGBA
+- QuicImageType constants as `as const` object (INVALID, GRAY, RGB16, RGB24, RGB32, RGBA)
+- Module initialization: familyInit for 8bpc/5bpc families, zeroLUT generation, encoder singleton
+- Files created: src/protocol/quic.ts
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - The original quic.js comments out "use strict" for a "5x slowdown in chrome" — in TypeScript modules strict mode is implicit, so this is moot
+  - The original uses a module-level `encoder` singleton (var encoder); preserved as a lazily-initialized module-level variable
+  - The original RGBA path has a bug: `encoder.channels[3]` instead of `this.channels[3]` on line 1238 — fixed in TS conversion to use `this.channels[3]`
+  - `noUncheckedIndexedAccess` requires extensive `!` non-null assertions on array index access throughout the codec — these are safe because the QUIC protocol guarantees valid indices
+  - QuicBucket.updateModel8bpc uses `?? 0` for counter reads due to noUncheckedIndexedAccess
+  - The inner loops re-declare `var pixel`, `var pixelm1` in the original JS (hoisted vars); in TS these become `const` in separate scopes (for-loop body vs run-length body)
+  - The factory pattern from spicetype.ts (registerSpiceQuicFactory) is how SpiceQuic integrates — will be wired in US-027 barrel export
 ---
