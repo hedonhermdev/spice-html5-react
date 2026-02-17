@@ -1,17 +1,38 @@
 # Ralph Progress Log
 Started: Tue Feb 17 19:37:24 IST 2026
----
 
 ## Codebase Patterns
-- Use `npm run build` to typecheck AND build (runs `tsc --noEmit && vite build`)
-- Use `npx tsc --noEmit` for typecheck only
-- Vite library mode produces ESM (.mjs) and CJS (.cjs) in dist/
-- Path aliases: @protocol/, @components/, @hooks/, @utils/, @types/ configured in both tsconfig.json and vite.config.ts
-- package.json is NOT gitignored on this branch (unlike master where it's generated from package.json.in)
-- The old JS source files remain in src/ root (e.g., src/enums.js); new TS files go in subdirs (e.g., src/protocol/enums.ts)
-- No test framework beyond vitest being configured; no tests exist yet
+- Use `getBigUint64` (bigint) for 64-bit protocol fields instead of the original custom SpiceDataView.getUint64 (lossy Number)
+- Use `as const` objects (not TypeScript enums) for protocol constants — see enums.ts pattern
+- Use ES6 classes instead of prototypal inheritance for all protocol types and messages
+- `noUncheckedIndexedAccess` is on: use `.push()` or local variables instead of `arr[i] = new X(); arr[i].method()`
+- Use factory/registration pattern to break circular dependencies between protocol modules (e.g., SpiceQuic in spicetype.ts)
+- Some DataView reads use big-endian intentionally (no littleEndian arg) for LZ/QUIC headers — preserve this
+
 ---
 
+## Tue Feb 17 2026 - US-002 (Protocol enums and constants)
+- Converted all ~350 constants from src/enums.js to TypeScript in src/protocol/enums.ts
+- Constants organized into `as const` objects by subsystem:
+  - SpiceCommonCap, SpiceLinkErr, SpiceMsg, SpiceMsgMain, SpiceMsgc, SpiceMsgcMain
+  - SpiceMsgDisplay, SpiceMsgcDisplay, SpiceMsgInputs, SpiceMsgcInputs
+  - SpiceMsgCursor, SpiceMsgPlayback, SpiceMsgPort, SpiceMsgcPort
+  - SpicePlaybackCap, SpiceMainCap, SpiceDisplayCap
+  - SpiceAudioDataMode, SpiceAudioFmt, SpiceChannel
+  - SpiceNotifySeverity, SpiceMouseMode, SpiceClipType, SpiceImageType
+  - SpiceImageFlags, SpiceBitmapFlags, SpiceBitmapFmt, SpiceCursorFlags
+  - SpiceMouseButtonMask, SpiceMouseButton, SpiceBrushType, SpiceSurfaceFmt
+  - SpiceRopd, LzImageType, SpiceCursorType, SpiceVideoCodecType
+  - VdAgentMsg, VdAgentCap, VdAgentFileXferStatus, VdAgentClipboard
+- Backward-compatible `Constants` aggregate object provided for incremental migration
+- Files created: src/protocol/enums.ts
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - `as const` assertions cannot be applied to computed expressions like `(1 << 0)` or `(30 * 1000)` — pre-compute them
+  - Object property names in TS cannot start with a digit; prefix with underscore (e.g., `_1BIT_LE`)
+  - The backward-compatible `Constants` object is useful for modules being migrated incrementally
+---
 ## Tue Feb 17 2026 - US-002 (Project structure, TypeScript config, and build setup)
 - Implemented project scaffolding for React + TypeScript migration
 - Files created:
@@ -27,4 +48,24 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - vite CJS Node API deprecation warning is cosmetic and does not affect builds
   - vitest exits with code 1 when no test files found, which is expected initially
   - React and react-dom are external in rollup config to avoid bundling them
+---
+## Tue Feb 17 2026 - US-003 (Protocol data types)
+- Converted all 18 data types from src/spicetype.js to TypeScript classes in src/protocol/spicetype.ts
+- Classes converted: SpiceChannelId, SpiceRect, SpiceClipRects, SpiceClip, SpiceImageDescriptor,
+  SpicePalette, SpiceBitmap, SpiceImage, SpiceQMask, SpicePattern, SpiceBrush, SpiceFill,
+  SpiceCopy, SpicePoint16, SpicePoint, SpiceCursorHeader, SpiceCursor, SpiceSurface
+- Used ES6 class syntax instead of prototypal inheritance
+- Used typed enum imports from enums.ts (SpiceClipType, SpiceImageType, SpiceBitmapFlags, SpiceBrushType, SpiceCursorFlags)
+- Used BigInt (`getBigUint64`) for 64-bit fields instead of the custom SpiceDataView.getUint64 which returned lossy Number
+- SpiceQuic dependency handled via factory pattern (registerSpiceQuicFactory) to avoid circular dependency with quic.ts
+- Exported typed interfaces for LzRgbHeader, JpegData, JpegAlphaData, SpiceQuicData
+- No `any` types in code
+- Typecheck and build pass
+- Files created: src/protocol/spicetype.ts
+- **Learnings for future iterations:**
+  - The original spicetype.js types only have `from_dv` (deserialization), no `to_buffer`/`buffer_size` — those exist on spicemsg.js message types
+  - 64-bit fields: use standard `getBigUint64` (returns bigint) instead of the custom SpiceDataView.getUint64 (returns lossy Number)
+  - `noUncheckedIndexedAccess` requires avoiding `arr[i]` after assignment — use `.push()` or local variables instead
+  - SpiceQuic depends on a complex encoder module; use factory pattern to avoid circular deps
+  - Some DataView reads in the original use big-endian (no littleEndian arg) intentionally for LZ header fields — preserve this
 ---
