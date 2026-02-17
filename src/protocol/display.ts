@@ -26,12 +26,13 @@
 **              image cache, multiple surface support, event hooking.
 **      US-018: Draw operations and image decompression — DRAW_COPY,
 **              DRAW_FILL, COPY_BITS, JPEG/JPEG_ALPHA asynchronous draw.
-**      US-019: VP8 and MJPEG video streaming (future).
+**      US-019: VP8 and MJPEG video streaming via MediaSource API.
 **--------------------------------------------------------------------------*/
 
 import {
     SpiceChannel,
     SpiceMsgDisplay,
+    SpiceMsgcDisplay,
     SpiceSurfaceFmt,
     SpiceImageType,
     SpiceImageFlags,
@@ -40,6 +41,7 @@ import {
     SpiceBrushType,
     SpiceBitmapFmt,
     LzImageType,
+    SpiceVideoCodecType,
     SPICE_SURFACE_FLAGS_PRIMARY,
 } from './enums';
 
@@ -52,6 +54,12 @@ import {
     SpiceMsgDisplayDrawFill,
     SpiceMsgDisplayCopyBits,
     SpiceMsgDisplayBase,
+    SpiceMsgDisplayStreamCreate,
+    SpiceMsgDisplayStreamData,
+    SpiceMsgDisplayStreamDataSized,
+    SpiceMsgDisplayStreamClip,
+    SpiceMsgDisplayStreamDestroy,
+    SpiceMsgDisplayStreamActivateReport,
     SpiceMsgcDisplayStreamReport,
 } from './spicemsg';
 
@@ -66,7 +74,15 @@ import { registerChannelFactory } from './main';
 import { convertSpiceQuicToWeb, QuicImageType } from './quic';
 import { convertSpiceLzToWeb } from './lz';
 import { convertSpiceBitmapToWeb } from './bitmap';
-import { DEBUG, DUMP_DRAWS, DUMP_CANVASES, EMPTY_GIF_IMAGE } from '../utils/debug';
+import { DEBUG, STREAM_DEBUG, DUMP_DRAWS, DUMP_CANVASES, EMPTY_GIF_IMAGE, dumpMediaElement, dumpMediaSource, dumpSourceBuffer } from '../utils/debug';
+import {
+    WebmConstants,
+    WebmHeader,
+    WebmVideoTrackEntry,
+    WebmTracks,
+    WebmCluster,
+    WebmSimpleBlock,
+} from './webm';
 
 // ---------------------------------------------------------------------------
 // Canvas wrapper — typed extension of HTMLCanvasElement with context
@@ -119,12 +135,13 @@ export interface SurfaceEntry {
 export type ImageCache = Record<string, ImageData>;
 
 // ---------------------------------------------------------------------------
-// Stream state (placeholder for US-019)
+// Stream state (US-019)
 // ---------------------------------------------------------------------------
 
 /**
- * Placeholder stream entry type for video streams.
- * Full implementation deferred to US-019.
+ * Stream entry type for video streams (VP8 and MJPEG).
+ * Tracks the video element, MediaSource, SourceBuffer, frame queue,
+ * timing state, and stream report for one active stream.
  */
 export interface StreamEntry {
     /** Stream ID from the SPICE protocol. */
@@ -204,7 +221,7 @@ interface DrawCopyParams {
  *
  * US-017 scope: surface lifecycle, image cache, event hooking.
  * US-018 scope: draw COPY/FILL/COPY_BITS, image decompression dispatch.
- * Streaming (US-019) is stubbed with `knownUnimplemented()`.
+ * US-019 scope: VP8 and MJPEG video streaming via MediaSource API.
  */
 export class SpiceDisplayConn extends SpiceConn {
     // -- Surfaces --
@@ -214,7 +231,7 @@ export class SpiceDisplayConn extends SpiceConn {
     // -- Image cache --
     cache: ImageCache = {};
 
-    // -- Streams (placeholder for US-019) --
+    // -- Streams (US-019) --
     streams: Record<number, StreamEntry> = {};
 
     // -- Event listeners --
@@ -348,33 +365,28 @@ export class SpiceDisplayConn extends SpiceConn {
         // -- Streams (US-019) --
         if (msg.type === SpiceMsgDisplay.STREAM_CREATE)
         {
-            this.knownUnimplemented(msg.type, "Display Stream Create");
-            return true;
+            return this.handleStreamCreate(msg);
         }
 
         if (msg.type === SpiceMsgDisplay.STREAM_DATA ||
             msg.type === SpiceMsgDisplay.STREAM_DATA_SIZED)
         {
-            this.knownUnimplemented(msg.type, "Display Stream Data");
-            return true;
+            return this.handleStreamData(msg);
         }
 
         if (msg.type === SpiceMsgDisplay.STREAM_ACTIVATE_REPORT)
         {
-            this.knownUnimplemented(msg.type, "Display Stream Activate Report");
-            return true;
+            return this.handleStreamActivateReport(msg);
         }
 
         if (msg.type === SpiceMsgDisplay.STREAM_CLIP)
         {
-            this.knownUnimplemented(msg.type, "Display Stream Clip");
-            return true;
+            return this.handleStreamClip(msg);
         }
 
         if (msg.type === SpiceMsgDisplay.STREAM_DESTROY)
         {
-            this.knownUnimplemented(msg.type, "Display Stream Destroy");
-            return true;
+            return this.handleStreamDestroy(msg);
         }
 
         if (msg.type === SpiceMsgDisplay.STREAM_DESTROY_ALL)
@@ -1181,6 +1193,778 @@ export class SpiceDisplayConn extends SpiceConn {
         }
 
         console.log(str);
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream Create (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle SPICE_MSG_DISPLAY_STREAM_CREATE.
+     * Creates a new stream entry.  For VP8, also creates a <video> element
+     * and a MediaSource with a SourceBuffer for WebM/VP8 frames.  For
+     * MJPEG, just initialises the frame counter.
+     */
+    private handleStreamCreate(msg: SpiceMiniData): boolean
+    {
+        if (!msg.data)
+        {
+            this.logErr("StreamCreate with no data");
+            return false;
+        }
+
+        const m = new SpiceMsgDisplayStreamCreate(msg.data);
+
+        STREAM_DEBUG > 0 && console.log(
+            this.channelType() + ": MsgStreamCreate id" + m.id +
+            "; type " + m.codecType +
+            "; width " + m.streamWidth +
+            "; height " + m.streamHeight +
+            "; left " + m.dest.left +
+            "; top " + m.dest.top
+        );
+
+        if (this.streams[m.id])
+        {
+            console.log("Stream " + m.id + " already exists");
+        }
+
+        // Build stream entry
+        const entry: StreamEntry = {
+            id: m.id,
+            surfaceId: m.surfaceId,
+            codecType: m.codecType,
+            streamWidth: m.streamWidth,
+            streamHeight: m.streamHeight,
+            dest: { left: m.dest.left, top: m.dest.top, right: m.dest.right, bottom: m.dest.bottom },
+            clip: undefined,
+            framesLoading: 0,
+            video: undefined,
+            media: undefined,
+            sourceBuffer: undefined,
+            queue: [],
+            startTime: 0,
+            clusterTime: 0,
+            appendOkay: false,
+            currentFrame: undefined,
+            report: undefined,
+            maxWindowSize: 0,
+            timeoutMs: 0,
+        };
+
+        this.streams[m.id] = entry;
+
+        if (m.codecType === SpiceVideoCodecType.VP8)
+        {
+            if (typeof MediaSource === 'undefined' || typeof document === 'undefined')
+            {
+                this.logWarn("VP8 streaming requires MediaSource API — not available.");
+                return true;
+            }
+
+            const media = new MediaSource();
+            const v = document.createElement("video");
+            v.src = URL.createObjectURL(media);
+
+            v.setAttribute('muted', 'true');
+            v.setAttribute('autoplay', 'true');
+            v.setAttribute('width', String(m.streamWidth));
+            v.setAttribute('height', String(m.streamHeight));
+
+            let left = m.dest.left;
+            let top = m.dest.top;
+            const surface = this.surfaces[m.surfaceId];
+            if (surface)
+            {
+                left += surface.canvas.canvas.offsetLeft;
+                top += surface.canvas.canvas.offsetTop;
+            }
+
+            if (this.parent && this.parent.screenId)
+            {
+                const screenEl = document.getElementById(this.parent.screenId);
+                if (screenEl)
+                {
+                    screenEl.appendChild(v);
+                }
+            }
+            v.setAttribute('style',
+                "pointer-events:none; position: absolute; top:" + top + "px; left:" + left + "px;");
+
+            entry.video = v;
+            entry.media = media;
+
+            // Wire up MediaSource events using arrow functions to capture stream/conn
+            media.addEventListener('sourceopen', () =>
+            {
+                this.handleVideoSourceOpen(entry);
+            }, false);
+            media.addEventListener('sourceended', () =>
+            {
+                this.logErr('Video source unexpectedly ended.');
+            }, false);
+            media.addEventListener('sourceclosed', () =>
+            {
+                this.logErr('Video source unexpectedly closed.');
+            }, false);
+        }
+        else if (m.codecType === SpiceVideoCodecType.MJPEG)
+        {
+            entry.framesLoading = 0;
+        }
+        else
+        {
+            console.log("Unhandled stream codec: " + m.codecType);
+        }
+
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream Data (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle SPICE_MSG_DISPLAY_STREAM_DATA and STREAM_DATA_SIZED.
+     * Dispatches to VP8 or MJPEG handler depending on stream codec.
+     */
+    private handleStreamData(msg: SpiceMiniData): boolean
+    {
+        if (!msg.data)
+        {
+            this.logErr("StreamData with no data");
+            return false;
+        }
+
+        const isSized = (msg.type === SpiceMsgDisplay.STREAM_DATA_SIZED);
+        const m = isSized
+            ? new SpiceMsgDisplayStreamDataSized(msg.data)
+            : new SpiceMsgDisplayStreamData(msg.data);
+
+        const stream = this.streams[m.base.id];
+        if (!stream)
+        {
+            console.log("no stream for data");
+            return false;
+        }
+
+        const mainConn = this.parent as (SpiceConn & { relativeNow?: () => number }) | undefined;
+        const relativeNow = mainConn && typeof mainConn.relativeNow === 'function'
+            ? mainConn.relativeNow()
+            : 0;
+        const timeUntilDue = m.base.multiMediaTime - relativeNow;
+
+        if (stream.codecType === SpiceVideoCodecType.MJPEG)
+        {
+            this.processMjpegStreamData(stream, m, timeUntilDue);
+        }
+
+        if (stream.codecType === SpiceVideoCodecType.VP8)
+        {
+            this.processVideoStreamData(stream, m);
+        }
+
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream Activate Report (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle SPICE_MSG_DISPLAY_STREAM_ACTIVATE_REPORT.
+     * Sets up a stream report object for quality feedback.
+     */
+    private handleStreamActivateReport(msg: SpiceMiniData): boolean
+    {
+        if (!msg.data)
+        {
+            this.logErr("StreamActivateReport with no data");
+            return false;
+        }
+
+        const m = new SpiceMsgDisplayStreamActivateReport(msg.data);
+
+        const report = new SpiceMsgcDisplayStreamReport(m.streamId, m.uniqueId);
+        const stream = this.streams[m.streamId];
+        if (stream)
+        {
+            stream.report = report;
+            stream.maxWindowSize = m.maxWindowSize;
+            stream.timeoutMs = m.timeoutMs;
+        }
+
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream Clip (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle SPICE_MSG_DISPLAY_STREAM_CLIP.
+     * Updates the clip region for a given stream.
+     */
+    private handleStreamClip(msg: SpiceMiniData): boolean
+    {
+        if (!msg.data)
+        {
+            this.logErr("StreamClip with no data");
+            return false;
+        }
+
+        const m = new SpiceMsgDisplayStreamClip(msg.data);
+        STREAM_DEBUG > 1 && console.log(this.channelType() + ": MsgStreamClip id" + m.id);
+
+        const stream = this.streams[m.id];
+        if (stream)
+        {
+            stream.clip = m.clip;
+        }
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream Destroy (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle SPICE_MSG_DISPLAY_STREAM_DESTROY.
+     * Tears down the video element and MediaSource for VP8 streams,
+     * then removes the stream entry.
+     */
+    private handleStreamDestroy(msg: SpiceMiniData): boolean
+    {
+        if (!msg.data)
+        {
+            this.logErr("StreamDestroy with no data");
+            return false;
+        }
+
+        const m = new SpiceMsgDisplayStreamDestroy(msg.data);
+        STREAM_DEBUG > 0 && console.log(this.channelType() + ": MsgStreamDestroy id" + m.id);
+
+        const stream = this.streams[m.id];
+        if (stream)
+        {
+            if (stream.codecType === SpiceVideoCodecType.VP8 && stream.video)
+            {
+                if (typeof document !== 'undefined' && this.parent && this.parent.screenId)
+                {
+                    const screenEl = document.getElementById(this.parent.screenId);
+                    if (screenEl && stream.video.parentNode === screenEl)
+                    {
+                        screenEl.removeChild(stream.video);
+                    }
+                }
+                stream.sourceBuffer = undefined;
+                stream.media = undefined;
+                stream.video = undefined;
+            }
+            delete this.streams[m.id];
+        }
+
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — MediaSource handler (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Called when the MediaSource for a VP8 stream enters 'sourceopen'.
+     * Adds a SourceBuffer for VP8/WebM, sends the WebM header + tracks,
+     * and wires up buffer events.
+     */
+    private handleVideoSourceOpen(stream: StreamEntry): void
+    {
+        if (stream.sourceBuffer)
+        {
+            return; // already opened
+        }
+
+        if (!stream.media)
+        {
+            this.logErr("handleVideoSourceOpen: no MediaSource on stream " + stream.id);
+            return;
+        }
+
+        let sb: SourceBuffer;
+        try
+        {
+            sb = stream.media.addSourceBuffer(WebmConstants.SPICE_VP8_CODEC);
+        }
+        catch (e: unknown)
+        {
+            this.logErr("Codec " + WebmConstants.SPICE_VP8_CODEC + " not available.");
+            return;
+        }
+
+        stream.sourceBuffer = sb;
+
+        // Listen for debug video events
+        this.listenForVideoEvents(stream);
+
+        // Build WebM header + tracks buffer
+        const h = new WebmHeader();
+        const te = new WebmVideoTrackEntry(stream.streamWidth, stream.streamHeight);
+        const t = new WebmTracks(te);
+
+        const mb = new ArrayBuffer(h.bufferSize() + t.bufferSize());
+        let offset = h.toBuffer(mb);
+        t.toBuffer(mb, offset);
+
+        sb.addEventListener('error', () =>
+        {
+            this.logErr("source_buffer error");
+        }, false);
+
+        sb.addEventListener('updateend', () =>
+        {
+            this.handleAppendVideoBufferDone(stream);
+        }, false);
+
+        this.appendVideoBuffer(stream, mb);
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — append buffer (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Append an ArrayBuffer to the VP8 stream's SourceBuffer.
+     * Sets appendOkay to false until the updateend event fires.
+     */
+    private appendVideoBuffer(stream: StreamEntry, mb: ArrayBuffer): void
+    {
+        if (!stream.sourceBuffer)
+        {
+            return;
+        }
+        try
+        {
+            stream.appendOkay = false;
+            stream.sourceBuffer.appendBuffer(mb);
+        }
+        catch (e: unknown)
+        {
+            const message = e instanceof Error ? e.message : String(e);
+            this.logErr("Error invoking appendBuffer: " + message);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — updateend handler (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Called when the SourceBuffer finishes appending.
+     * Sends stream reports, drains the queue, advances the video
+     * currentTime if it falls behind, and attempts to play if paused.
+     */
+    private handleAppendVideoBufferDone(stream: StreamEntry): void
+    {
+        // Send stream report for the current frame
+        if (stream.currentFrame && stream.report)
+        {
+            const mainConn = this.parent as (SpiceConn & { relativeNow?: () => number }) | undefined;
+            const relativeNow = mainConn && typeof mainConn.relativeNow === 'function'
+                ? mainConn.relativeNow()
+                : 0;
+            this.processStreamDataReport(
+                stream, stream.currentFrame.msgMmtime,
+                stream.currentFrame.msgMmtime - relativeNow
+            );
+        }
+
+        // Drain the queue
+        if (stream.queue.length > 0)
+        {
+            const next = stream.queue.shift()!;
+            stream.currentFrame = { msgMmtime: next.msgMmtime };
+            if (next.mb)
+            {
+                this.appendVideoBuffer(stream, next.mb);
+            }
+        }
+        else
+        {
+            stream.appendOkay = true;
+        }
+
+        if (!stream.video)
+        {
+            STREAM_DEBUG > 0 &&
+                console.log("Stream id " + stream.id + " received updateend after video is gone.");
+            return;
+        }
+
+        // Advance video currentTime if it falls behind the buffered range
+        if (stream.video.buffered.length > 0)
+        {
+            const lastStart = stream.video.buffered.start(stream.video.buffered.length - 1);
+            if (stream.video.currentTime < lastStart)
+            {
+                console.log("Video appears to have fallen behind; advancing to " + lastStart);
+                stream.video.currentTime = lastStart;
+            }
+        }
+
+        /* Modern browsers try not to auto play video. */
+        if (stream.video.paused && stream.video.readyState >= 2)
+        {
+            stream.video.play().catch(() => { /* ignore autoplay rejection */ });
+        }
+
+        STREAM_DEBUG > 1 && stream.video &&
+            console.log(stream.video.currentTime + ":id " + stream.id +
+                " updateend " + dumpMediaElement(stream.video));
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — push or queue frame (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Either immediately append to SourceBuffer if ready, or queue
+     * the frame for later append when the current operation completes.
+     */
+    private pushOrQueue(
+        stream: StreamEntry,
+        msgMmtime: number,
+        mb: ArrayBuffer
+    ): void
+    {
+        if (stream.appendOkay)
+        {
+            stream.currentFrame = { msgMmtime };
+            this.appendVideoBuffer(stream, mb);
+        }
+        else
+        {
+            stream.queue.push({ msgMmtime, mb });
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — simple block (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Create a WebM SimpleBlock element for a VP8 frame and push/queue it.
+     */
+    private videoSimpleBlock(
+        stream: StreamEntry,
+        msg: SpiceMsgDisplayStreamData | SpiceMsgDisplayStreamDataSized,
+        keyframe: boolean
+    ): void
+    {
+        const simple = new WebmSimpleBlock(
+            msg.base.multiMediaTime - stream.clusterTime,
+            msg.data.slice().buffer as ArrayBuffer,
+            keyframe
+        );
+        const mb = new ArrayBuffer(simple.bufferSize());
+        simple.toBuffer(mb);
+
+        this.pushOrQueue(stream, msg.base.multiMediaTime, mb);
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — new cluster (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Start a new WebM Cluster (keyframe), then immediately emit a
+     * SimpleBlock with the same frame data.
+     */
+    private newVideoCluster(
+        stream: StreamEntry,
+        msg: SpiceMsgDisplayStreamData | SpiceMsgDisplayStreamDataSized
+    ): void
+    {
+        stream.clusterTime = msg.base.multiMediaTime;
+        const c = new WebmCluster(stream.clusterTime - stream.startTime);
+
+        const mb = new ArrayBuffer(c.bufferSize());
+        c.toBuffer(mb);
+
+        this.pushOrQueue(stream, msg.base.multiMediaTime, mb);
+
+        this.videoSimpleBlock(stream, msg, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — process stream data (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Process a VP8 video stream data message.
+     * Starts a new cluster on the first frame or when the cluster
+     * time exceeds MAX_CLUSTER_TIME, otherwise emits a simple block.
+     */
+    private processVideoStreamData(
+        stream: StreamEntry,
+        msg: SpiceMsgDisplayStreamData | SpiceMsgDisplayStreamDataSized
+    ): void
+    {
+        if (stream.startTime === 0)
+        {
+            stream.startTime = msg.base.multiMediaTime;
+            this.newVideoCluster(stream, msg);
+        }
+        else if (msg.base.multiMediaTime - stream.clusterTime >= WebmConstants.MAX_CLUSTER_TIME)
+        {
+            this.newVideoCluster(stream, msg);
+        }
+        else
+        {
+            this.videoSimpleBlock(stream, msg, false);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // MJPEG — process stream data (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Process an MJPEG stream data frame.
+     * Rate control: if a frame is late and another is currently loading,
+     * the new frame is dropped to help the browser keep up.
+     * Otherwise, the JPEG data is turned into a data URI, a SpiceMsgDisplayBase
+     * is constructed from the stream state, and the existing handleDrawJpeg
+     * path is reused for rendering.
+     */
+    private processMjpegStreamData(
+        stream: StreamEntry,
+        m: SpiceMsgDisplayStreamData | SpiceMsgDisplayStreamDataSized,
+        timeUntilDue: number
+    ): void
+    {
+        /* Rate control: if we are behind and already loading a frame, drop */
+        if (timeUntilDue < 0 && stream.framesLoading > 0)
+        {
+            if (stream.report)
+            {
+                stream.report.numDrops++;
+            }
+            return;
+        }
+
+        if (typeof document === 'undefined')
+        {
+            return;
+        }
+
+        // Build JPEG data URI from the raw stream data
+        let tmpstr = "data:image/jpeg,";
+        for (let i = 0; i < m.data.length; i++)
+        {
+            tmpstr += '%';
+            if (m.data[i]! < 16)
+            {
+                tmpstr += '0';
+            }
+            tmpstr += m.data[i]!.toString(16);
+        }
+
+        // Construct a display base from the stream state
+        const strmBase = new SpiceMsgDisplayBase();
+        strmBase.surfaceId = stream.surfaceId;
+        // Use per-frame dest if sized, else stream dest
+        const dest = ('dest' in m && m instanceof SpiceMsgDisplayStreamDataSized)
+            ? m.dest
+            : stream.dest;
+        strmBase.box = new SpiceRect();
+        strmBase.box.left = dest.left;
+        strmBase.box.top = dest.top;
+        strmBase.box.right = dest.right;
+        strmBase.box.bottom = dest.bottom;
+
+        // Create the image and load the JPEG
+        const img = new Image();
+        const streamId = stream.id;
+        const msgMmtime = m.base.multiMediaTime;
+
+        img.onload = () =>
+        {
+            const activeStream = this.streams[streamId];
+            if (activeStream)
+            {
+                activeStream.framesLoading--;
+            }
+
+            let context: CanvasRenderingContext2D;
+            let useTempCanvas = false;
+
+            const surface = this.surfaces[strmBase.surfaceId];
+            if (!surface)
+            {
+                DEBUG > 2 && this.logInfo("Discarding mjpeg; presumed lost surface " + strmBase.surfaceId);
+                const tempCanvas = document.createElement("canvas");
+                tempCanvas.setAttribute('width', String(strmBase.box.right));
+                tempCanvas.setAttribute('height', String(strmBase.box.bottom));
+                const tempCtx = tempCanvas.getContext("2d");
+                if (!tempCtx)
+                {
+                    return;
+                }
+                context = tempCtx;
+                useTempCanvas = true;
+            }
+            else
+            {
+                context = surface.canvas.context;
+            }
+
+            // Plain MJPEG draw (no alpha channel)
+            context.drawImage(img, strmBase.box.left, strmBase.box.top);
+
+            // GC hint
+            img.onload = null;
+            img.src = EMPTY_GIF_IMAGE;
+
+            if (!useTempCanvas && surface)
+            {
+                if (DUMP_DRAWS && this.parent && this.parent.dumpId)
+                {
+                    const debugCanvas = document.createElement("canvas");
+                    debugCanvas.setAttribute('id', "mjpeg." + streamId + "." +
+                        surface.drawCount + "." +
+                        strmBase.surfaceId + "@" + strmBase.box.left + "x" + strmBase.box.top);
+                    const debugCtx = debugCanvas.getContext("2d");
+                    if (debugCtx)
+                    {
+                        debugCtx.drawImage(img, 0, 0);
+                    }
+                    const dumpEl = document.getElementById(this.parent.dumpId);
+                    if (dumpEl)
+                    {
+                        dumpEl.appendChild(debugCanvas);
+                    }
+                }
+
+                surface.drawCount++;
+            }
+
+            // Stream report
+            if (activeStream && activeStream.report)
+            {
+                const mainConn = this.parent as (SpiceConn & { relativeNow?: () => number }) | undefined;
+                const relNow = mainConn && typeof mainConn.relativeNow === 'function'
+                    ? mainConn.relativeNow()
+                    : 0;
+                this.processStreamDataReport(activeStream, msgMmtime, msgMmtime - relNow);
+            }
+        };
+        img.src = tmpstr;
+
+        stream.framesLoading++;
+    }
+
+    // -----------------------------------------------------------------------
+    // Stream data report (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Accumulate stream quality data and send a report to the server
+     * when the window is full or the timeout has expired.
+     */
+    private processStreamDataReport(
+        stream: StreamEntry,
+        msgMmtime: number,
+        timeUntilDue: number
+    ): void
+    {
+        if (!stream.report)
+        {
+            return;
+        }
+
+        stream.report.numFrames++;
+        if (stream.report.startFrameMmTime === 0)
+        {
+            stream.report.startFrameMmTime = msgMmtime;
+        }
+
+        if (stream.report.numFrames > stream.maxWindowSize ||
+            (msgMmtime - stream.report.startFrameMmTime) > stream.timeoutMs)
+        {
+            stream.report.endFrameMmTime = msgMmtime;
+            stream.report.lastFrameDelay = timeUntilDue;
+
+            const msg = new SpiceMiniData();
+            msg.buildMsg(SpiceMsgcDisplay.STREAM_REPORT, stream.report);
+            this.sendMsg(msg);
+
+            stream.report.startFrameMmTime = 0;
+            stream.report.numFrames = 0;
+            stream.report.numDrops = 0;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // VP8 — video debug event listeners (US-019)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Attach debug event listeners to a VP8 stream's video element.
+     * The level of verbosity is controlled by STREAM_DEBUG.
+     */
+    private listenForVideoEvents(stream: StreamEntry): void
+    {
+        if (!stream.video)
+        {
+            return;
+        }
+
+        const video = stream.video;
+
+        const debugHandler = (e: Event) =>
+        {
+            if (stream.video)
+            {
+                if (STREAM_DEBUG > 0 || stream.video.buffered.length > 1)
+                {
+                    console.log(stream.video.currentTime + ":id " + stream.id +
+                        " event " + e.type + dumpMediaElement(stream.video));
+                }
+            }
+
+            if (STREAM_DEBUG > 1 && stream.media)
+            {
+                console.log("  media_source " + dumpMediaSource(stream.media));
+            }
+
+            if (STREAM_DEBUG > 1 && stream.sourceBuffer)
+            {
+                console.log("  source_buffer " + dumpSourceBuffer(stream.sourceBuffer));
+            }
+
+            if (STREAM_DEBUG > 1 || stream.queue.length > 1)
+            {
+                console.log("  queue len " + stream.queue.length + "; append_okay: " + stream.appendOkay);
+            }
+        };
+
+        const video0Events = ["abort", "error"];
+        const video1Events = [
+            "loadstart", "suspend", "emptied", "stalled", "loadedmetadata",
+            "loadeddata", "canplay", "canplaythrough", "playing", "waiting",
+            "seeking", "seeked", "ended", "durationchange", "play", "pause",
+            "ratechange",
+        ];
+        const video2Events = ["timeupdate", "progress", "resize", "volumechange"];
+
+        video0Events.forEach((name) => video.addEventListener(name, debugHandler));
+        if (STREAM_DEBUG > 0)
+        {
+            video1Events.forEach((name) => video.addEventListener(name, debugHandler));
+        }
+        if (STREAM_DEBUG > 1)
+        {
+            video2Events.forEach((name) => video.addEventListener(name, debugHandler));
+        }
     }
 
     // -----------------------------------------------------------------------
