@@ -49,4 +49,29 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - CRC table is lazily computed on first use via a module-level `let` flag
 ---
 
+## Tue Feb 17 2026 - US-013 (SpiceArrayBuffer and SpiceDataView helpers)
+- Converted src/spicearraybuffer.js to src/protocol/spicearraybuffer.ts
+- Converted src/spicedataview.js to src/protocol/spicedataview.ts
+- **spicearraybuffer.ts** — typed ArrayBuffer utility functions:
+  - `arrayBufferSlice(buffer, start?, end?)`: safe slice with bounds clamping (replaces IE 10 polyfill)
+  - `concatArrayBuffers(...buffers)`: concatenate multiple ArrayBuffers
+  - `arrayBufferFromUint8Array(data)`: copy Uint8Array to new ArrayBuffer
+  - `arrayBuffersEqual(a, b)`: byte-level equality comparison
+- **spicedataview.ts** — typed DataView wrapper class:
+  - `SpiceDataView` class wrapping standard `DataView` with all typed get/set methods
+  - 64-bit methods use `bigint` via standard `getBigUint64`/`setBigUint64` (not lossy Number)
+  - SPICE-specific convenience: `subview()`, `remaining()`, `getBytes()`, `setBytes()`
+  - Exposes underlying `dv` (DataView) and `u8` (Uint8Array) for direct access
+  - `createSpiceDataView()` and `createDataView()` factory functions
+- Original polyfills were for IE 10 (ArrayBuffer.slice) and old Firefox (DataView) — not needed in modern browsers
+- No `any` types in either file
+- Typecheck and build pass
+- Files created: src/protocol/spicearraybuffer.ts, src/protocol/spicedataview.ts
+- **Learnings for future iterations:**
+  - The original SpiceDataView.getUint64 was lossy (Number can't represent all 64-bit values); the TS version correctly uses bigint
+  - The original SpiceArrayBuffer was just a polyfill attached to ArrayBuffer.prototype — TS version exports standalone utility functions instead
+  - DataView constructor overloads need care with `ArrayBufferLike` vs `ArrayBuffer` — the `buffer` getter should return `ArrayBufferLike` to avoid type errors with SharedArrayBuffer
+  - These modules are self-contained with no protocol imports — no circular dependency concerns
+  - Existing TS protocol code already uses standard DataView directly; these modules are for future channel implementations that may want the convenience wrapper
+---
 
