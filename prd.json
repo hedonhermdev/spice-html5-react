@@ -475,7 +475,7 @@
         "Typecheck passes"
       ],
       "priority": 29,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-027 (protocol layer). Can be done in parallel with US-028."
     },
     {

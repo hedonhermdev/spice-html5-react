@@ -475,3 +475,43 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The display channel creates canvas elements and appends them to the element matching parent.screenId
 ---
 
+## Wed Feb 18 2026 - US-029 (useSpice hook)
+- **Status:** PASS
+- **Files created:** src/hooks/useSpice.ts
+- **What was done:**
+  - Created useSpice() React hook for full control over SPICE connection lifecycle
+  - **State returned:**
+    - status: SpiceStatus ("disconnected" | "connecting" | "connected" | "error")
+    - error: Error | null
+    - resolution: SpiceResolution | null (width, height of primary surface)
+    - surfaces: number (count of active surfaces)
+  - **Control methods (SpiceControls):**
+    - connect(config): creates SpiceMainConn from SpiceConfig (uri, password, screenId, dumpId, messageId)
+    - disconnect(): stops connection, resets state, calls onDisconnect callback
+    - sendKeyDown(scancode): sends AT scancode key-down via SpiceMsgcKeyDown
+    - sendKeyUp(scancode): sends AT scancode key-up via SpiceMsgcKeyUp
+    - sendMouseMove(x, y): sends absolute position via SpiceMsgcMousePosition
+    - sendMouseButton(button, pressed): sends press/release via SpiceMsgcMousePress/Release
+    - sendClipboard(text): signals clipboard grab to guest
+    - setResolution(width, height): requests guest display resize via resizeWindow()
+    - sendCtrlAltDel(): delegates to SpiceInputsConn.sendCtrlAltDel()
+    - getConnection(): returns SpiceMainConn | null
+  - **Options (UseSpiceOptions):**
+    - canvasRef: React ref to container element (auto-assigns id if missing for screenId)
+    - callbacks: UseSpiceCallbacks (onConnect, onDisconnect, onError, onResize, onClipboard, onFileTransferProgress, onFileTransferComplete)
+  - **Design patterns:**
+    - Stable callback refs to avoid stale closures
+    - SSR-safe: const SSR = typeof document === "undefined"
+    - Unmount cleanup effect stops connection
+    - Surface callback tracks resolution and surface count
+    - All useCallback dependencies are minimal and stable
+  - Can be used independently of SpiceDisplay component
+  - No `any` types
+  - Typecheck and build pass
+- **Learnings for future iterations:**
+  - React state setter names can conflict with method names — use different names (changeResolution vs setResolution)
+  - Static imports required for all protocol message classes — dynamic require() not available in ESM/browser context
+  - SpiceMsgcMousePosition constructor takes (x, y, buttonsState, displayId)
+  - SpiceMsgcMousePress/Release constructors take (button, buttonsState)
+---
+
