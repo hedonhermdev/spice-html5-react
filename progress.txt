@@ -16,6 +16,7 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Replace SpiceDataView polyfill with standard DataView — it was only needed for old Firefox
 - Use `Serializable` interface (toBuffer/bufferSize) from spicemsg.ts for all client-to-server messages
 - Keep message data classes pure (no DOM event coupling); event extraction belongs in channel implementations
+- Use minimal interfaces (e.g., WireOwner) instead of importing concrete classes to break circular dependencies between protocol modules
 
 ---
 
@@ -127,4 +128,27 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - `setBigUint64` is the standard way to write 64-bit values (replaces SpiceDataView.setUint64 which used lossy bit shifts)
   - SpiceMsgDisplayStreamData uses Uint8Array.subarray() for zero-copy data references (not slice)
   - The `audioDelay` field in SpiceMsgcDisplayStreamReport should use setInt32 (signed) since it can be -1
+---
+## Tue Feb 17 2026 - US-006 (WebSocket wire protocol layer)
+- Converted src/wire.js to src/protocol/wire.ts using ES6 class syntax
+- Implemented SpiceWireReader class with:
+  - Typed WireCallback type for frame-complete notifications
+  - WireOwner interface (minimal contract for the connection object that owns the WebSocket)
+  - Binary message framing with buffer queue and frame assembly
+  - SpiceMiniData header save/clear/relay support
+  - Bound WebSocket message handler (replaces global wire_blob_catcher function)
+  - cleanup() method for connection teardown (removes event listener, clears state)
+  - Direct-use optimization: single inbound blocks bypass buffer queue when large enough
+- Dropped SpiceArrayBufferSlice polyfill (IE 10 compatibility) — ArrayBuffer.slice() is standard
+- Dropped SpiceDataView polyfill — standard DataView is sufficient (per codebase pattern)
+- Files created: src/protocol/wire.ts
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - The original wire.js attaches `wire_reader` property onto the WebSocket object — avoid this monkey-patching pattern; use bound methods instead
+  - The original buffer queue mixes ArrayBuffer and Uint8Array types inconsistently; keep buffers as ArrayBuffer[] for type safety
+  - Use `Uint8Array.prototype.slice(start).buffer` to get a clean ArrayBuffer from a partial typed array (slice creates a new backing buffer)
+  - The WireOwner interface avoids circular dependency with SpiceConn (not yet implemented)
+  - SpiceWireReader.cleanup() is important for connection teardown — the original had no explicit cleanup
+  - The `while` loop guard should also check `this.needed > 0` to avoid infinite loop when callback resets needed to 0
 ---
