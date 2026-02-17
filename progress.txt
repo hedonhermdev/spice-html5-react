@@ -385,4 +385,30 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Xorg requires width and height be multiples of 8
 ---
 
+## Wed Feb 18 2026 - US-026 (Spice port channel)
+- **Status:** PASS
+- **Files created:** src/protocol/port.ts
+- **What was done:**
+  - SpicePortConn class extending SpiceConn with channel factory registration
+  - processChannelMessage() handles PORT.INIT, PORT.EVENT, SPICEVMC_DATA server messages
+  - PORT.INIT: deserializes SpiceMsgPortInit, stores portName (via TextDecoder) and portOpened
+  - PORT.EVENT: passes event data as Uint8Array to onPortEvent callback
+  - SPICEVMC_DATA: passes raw ArrayBuffer data to onPortData callback
+  - Typed callback API replaces original CustomEvent-based API:
+    - PortInitCallback: (portName, opened) fired on port init
+    - PortEventCallback: (portName, eventData) fired on port events
+    - PortDataCallback: (portName, data) fired on data receipt
+  - sendPortData(data): sends ArrayBuffer to port via SPICEVMC_DATA client message
+  - sendPortEvent(eventData): sends port event via client PORT_EVENT message
+  - SpicePortConnOptions extends SpiceConnOptions with optional callbacks
+  - Constructor accepts SpiceConnOptions (for ChannelConstructor compatibility), casts to SpicePortConnOptions for callbacks
+  - cleanup() clears callback references, calls super.cleanup()
+  - Guards on msg.data being undefined before processing
+  - No `any` types
+  - Typecheck and build pass
+- **Learnings for future iterations:**
+  - Port name is ASCII/UTF-8 in the SPICE protocol — use TextDecoder instead of the UTF-16-based arraybufferToStr
+  - ChannelConstructor expects `new (options: SpiceConnOptions) => SpiceConn`; extended options must use cast pattern for compatibility
+  - Callbacks are public properties (not private) so consumers can attach them after construction
+---
 

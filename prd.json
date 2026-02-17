@@ -227,7 +227,7 @@
     },
     {
       "id": "US-015",
-      "title": "Main connection channel — core session management",
+      "title": "Main connection channel \u2014 core session management",
       "description": "As a developer, I need the main connection channel rewritten in TypeScript handling session init, channel spawning, and mouse mode.",
       "acceptanceCriteria": [
         "src/main.js rewritten as src/protocol/main.ts extending SpiceConn (ES6 class)",
@@ -239,11 +239,11 @@
       ],
       "priority": 15,
       "passes": true,
-      "notes": "Split from the full main.js — VD agent handling is in US-016."
+      "notes": "Split from the full main.js \u2014 VD agent handling is in US-016."
     },
     {
       "id": "US-016",
-      "title": "Main connection channel — VD agent communication",
+      "title": "Main connection channel \u2014 VD agent communication",
       "description": "As a developer, I need the VD agent message handling in the main channel rewritten in TypeScript for resize, clipboard, and file transfer.",
       "acceptanceCriteria": [
         "VD agent message queue with typed agent message serialization/deserialization added to main.ts",
@@ -260,7 +260,7 @@
     },
     {
       "id": "US-017",
-      "title": "Display channel — connection and surface management",
+      "title": "Display channel \u2014 connection and surface management",
       "description": "As a developer, I need the display channel rewritten in TypeScript handling surface create/destroy and image caching.",
       "acceptanceCriteria": [
         "src/display.js rewritten as src/protocol/display.ts extending SpiceConn (ES6 class)",
@@ -272,15 +272,15 @@
       ],
       "priority": 17,
       "passes": true,
-      "notes": "Split from full display.js — draw operations in US-018, streaming in US-019."
+      "notes": "Split from full display.js \u2014 draw operations in US-018, streaming in US-019."
     },
     {
       "id": "US-018",
-      "title": "Display channel — draw operations and image decompression",
+      "title": "Display channel \u2014 draw operations and image decompression",
       "description": "As a developer, I need all draw operations (COPY, FILL, ALPHA_BLEND, COPY_BITS) and image decompression dispatch in the display channel typed.",
       "acceptanceCriteria": [
         "Draw COPY, FILL, ALPHA_BLEND, COPY_BITS operations implemented in display.ts",
-        "Image decompression dispatch: QUIC, LZ_RGB, JPEG, JPEG_ALPHA, bitmap — calls typed codec modules",
+        "Image decompression dispatch: QUIC, LZ_RGB, JPEG, JPEG_ALPHA, bitmap \u2014 calls typed codec modules",
         "Canvas 2D putImageData/drawImage calls typed",
         "No any types",
         "Typecheck passes"
@@ -291,7 +291,7 @@
     },
     {
       "id": "US-019",
-      "title": "Display channel — VP8 and MJPEG video streaming",
+      "title": "Display channel \u2014 VP8 and MJPEG video streaming",
       "description": "As a developer, I need VP8 and MJPEG video streaming via MediaSource API typed in the display channel.",
       "acceptanceCriteria": [
         "VP8 stream creation and frame handling via MediaSource API typed",
@@ -345,7 +345,7 @@
       "description": "As a developer, I need the cursor channel and software cursor simulation rewritten in TypeScript.",
       "acceptanceCriteria": [
         "src/cursor.js rewritten as src/protocol/cursor.ts extending SpiceConn (ES6 class)",
-        "Cursor types: alpha, mono, color — all rendering logic typed",
+        "Cursor types: alpha, mono, color \u2014 all rendering logic typed",
         "Cursor cache with typed cache entries",
         "src/simulatecursor.js rewritten as src/protocol/simulatecursor.ts",
         "Cursor hotspot positioning, hide/show/move messages handled",
@@ -418,7 +418,7 @@
         "Typecheck passes"
       ],
       "priority": 26,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-014 for base class."
     },
     {
