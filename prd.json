@@ -371,6 +371,9 @@
       ],
       "priority": 23,
       "passes": true,
+      "notes": "Depends on US-014 for base class."
+    },
+    {
       "id": "US-024",
       "title": "File transfer module",
       "description": "As a developer, I need the file transfer module rewritten in TypeScript with typed transfer task state machine.",

@@ -318,4 +318,31 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The parent's inputs channel is accessed via type assertion to avoid circular imports
 ---
 
+## US-023: Audio playback channel
+- **Status:** PASS
+- **Commit:** 18bb5d8 feat: [US-023] - Audio playback channel
+- **Files created:** src/protocol/playback.ts
+- **What was done:**
+  - SpicePlaybackConn extends SpiceConn, handles all playback messages: START, STOP, DATA, MODE, VOLUME, MUTE, LATENCY
+  - START validates frequency (48000), channels (2), format (S16), creates MediaSource + audio element
+  - DATA constructs WebM stream: header + tracks on first packet, new cluster every MAX_CLUSTER_TIME ms, simple blocks for each packet
+  - Time smoothing hack: forces 10ms packet duration unless gap > MAX_CLUSTER_TIME (Firefox Opus compatibility)
+  - Audio underrun detection: skips ahead when buffered ranges have gaps
+  - MODE validates Opus codec, clears sourceBuffer if unsupported
+  - STOP removes audio element, revokes object URL, cleans up all resources
+  - VOLUME, MUTE, LATENCY use knownUnimplemented
+  - Arrow function event handlers stored as readonly class properties for proper add/remove
+  - condenseQueue helper merges queued ArrayBuffers when SourceBuffer becomes ready
+  - SSR safety: guards on `typeof MediaSource`, `typeof document`
+  - Debug event listening at PLAYBACK_DEBUG levels 0/1/2
+  - Channel factory registration at module scope
+  - cleanup() calls stopPlayback() then super.cleanup()
+- **Learnings for future iterations:**
+  - WebmSimpleBlock expects `ArrayBuffer` not `ArrayBufferLike`; use `data.data.slice(0) as ArrayBuffer`
+  - SpiceMsgPlaybackData.data can be undefined — guard before using
+  - MediaSource event names: 'sourceopen', 'sourceended', 'sourceclosed' (no spaces)
+  - SourceBuffer.mode = "segments" is the working mode for Firefox Opus; "sequence" didn't work
+  - Arrow function class properties are ideal for event handlers: auto-bind `this`, easy to removeEventListener
+---
+
 
