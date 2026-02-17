@@ -412,3 +412,16 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Callbacks are public properties (not private) so consumers can attach them after construction
 ---
 
+## Wed Feb 18 2026 - US-027 (Protocol barrel export and integration verification)
+- **Status:** PASS
+- **Files created:** src/protocol/index.ts
+- **What was done:**
+  - Created comprehensive barrel file re-exporting all public API from protocol layer
+  - Organized exports by module: enums, base connection, main channel, display, inputs, cursor, playback, port, file transfer, resize, simulated cursor, wire protocol, messages, data types, image codecs, PNG, WebM, ArrayBuffer/DataView helpers, ticket/RSA
+  - Separated `export type {}` from `export {}` for interfaces and type aliases (TypeScript isolatedModules compatibility)
+  - Verified zero React imports in entire protocol layer
+  - Protocol layer depends only on browser APIs: Canvas, WebSocket, MediaSource, ArrayBuffer, DataView, TextDecoder, FileReader, ResizeObserver
+  - No `any` types
+  - Typecheck and build pass
+---
+
