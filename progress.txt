@@ -345,4 +345,25 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Arrow function class properties are ideal for event handlers: auto-bind `this`, easy to removeEventListener
 ---
 
+## US-024: File transfer module
+- **Status:** PASS
+- **Commit:** 36d0c02 feat: [US-024] - File transfer module
+- **Files created:** src/protocol/filexfer.ts
+- **What was done:**
+  - SpiceFileXferTask class: progress bar UI with create/update/remove methods
+  - Cancel button with arrow function onclick handler for proper `this` binding
+  - handleFileDragover: prevents default, sets dropEffect to 'copy'
+  - handleFileDrop: accepts DragEvent + FileXferConnection, starts transfers for each dropped file (skips directories)
+  - FileXferConnection interface to avoid circular imports with main.ts
+  - SSR safety: guards on `typeof document`
+  - Uses `cssFloat` instead of `float` (TypeScript CSSStyleDeclaration)
+  - Progress bar uses string attribute values for max/value
+  - Core file transfer state machine (FileXferState, FileXferTask, chunking, progress/complete callbacks) already lives in main.ts
+- **Learnings for future iterations:**
+  - CSSStyleDeclaration uses `cssFloat` not `float` in TypeScript
+  - DragEvent.dataTransfer can be null — must guard
+  - File.type is empty string for directories — used as skip check
+  - The original used `window.spice_connection` global; TS version passes connection explicitly
+---
+
 
