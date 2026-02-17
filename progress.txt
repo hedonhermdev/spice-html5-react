@@ -261,5 +261,41 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The flipImageData happens between the two passes (after RGB, before alpha) to ensure alpha references correct pixel positions
   - LZ_IMAGE_TYPE_XXXA is alpha-only (no RGB pass) — used for JPEG_ALPHA where JPEG provides the color and LZ provides the alpha
   - The function returns `encoder - 1` (not `encoder`) because the for-loop increments encoder before the loop-exit check
-  - This module has no circular dependency concerns — it only imports enums and the LzRgbHeader interface
+   - This module has no circular dependency concerns — it only imports enums and the LzRgbHeader interface
 ---
+## Tue Feb 17 2026 - US-011 (WebM container construction)
+- Converted src/webm.js to src/protocol/webm.ts with full type safety
+- Typed EBML element identifiers as `readonly number[]` with `EbmlId` type alias
+- Typed EBML utility functions:
+  - `ebmlWriteU1DataLen`, `ebmlWriteU64DataLen`: data length encoding
+  - `ebmlWriteU8Value`, `ebmlWriteU16Value`, `ebmlWriteU32Value`, `ebmlWriteFloatValue`: typed value writers
+  - `ebmlWriteArray`, `ebmlWriteString`, `ebmlWriteData`: raw byte/string/data writers
+- Typed WebM element classes implementing `WebmElement` interface (toBuffer returning offset, bufferSize):
+  - `WebmEBMLHeader`: EBML file header with docType "webm"
+  - `WebmSegment`: segment with unknown-length marker (0xff)
+  - `WebmSegmentInformation`: timecode scale, muxing/writing app
+  - `WebmAudio`: audio track settings (sampling frequency, channels)
+  - `WebmVideo`: video track settings (width, height, interlaced flag)
+  - `WebmSeek` / `WebmSeekHead`: seek head entries (preserved but not actively used)
+  - `WebmAudioTrackEntry`: Opus audio track with codec_private OpusHead header
+  - `WebmVideoTrackEntry`: VP8 video track entry
+  - `WebmTracks`: track container wrapping a single track entry
+  - `WebmCluster`: cluster with timecode (unknown-length marker for streaming)
+  - `WebmSimpleBlock`: simple block with timecode, keyframe flag, and frame data
+  - `WebmHeader`: composite header (EBML header + segment + segment information)
+- `WebmConstants` object with codec strings, timing constants, keyframe flag
+- Backward-compatible aliases: `Audio`, `Video`, `AudioTrackEntry`, `VideoTrackEntry`, `Tracks`, `Cluster`, `SimpleBlock`, `Header`, `Constants`
+- Improved SimpleBlock data copy: uses `Uint8Array.set()` instead of byte-by-byte loop
+- Files created: src/protocol/webm.ts
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - WebM elements use a different serialization pattern than SPICE protocol messages: toBuffer returns the new offset for sequential composition, unlike the protocol Serializable interface which returns void
+  - The WebmElement interface is module-private since it's only used internally for composition
+  - EBML data length encoding has two forms: 1-byte (for lengths < 127) and 8-byte (for larger); the 8-byte form cheats by only using the lower 32 bits
+  - WebmSegment and WebmCluster use 0xff as an unknown-length marker for streaming — they are not closed with a length
+  - The original webm.js `Constants` object is renamed to `WebmConstants` with backward-compatible `Constants` re-export
+  - `Uint8Array.set()` is much more efficient than a byte-by-byte copy loop for SimpleBlock data
+  - WebmSeekHead computes seek positions during construction based on sibling element sizes — order matters
+---
+
