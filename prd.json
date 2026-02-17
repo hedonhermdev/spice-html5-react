@@ -271,7 +271,7 @@
         "Typecheck passes"
       ],
       "priority": 17,
-      "passes": false,
+      "passes": true,
       "notes": "Split from full display.js — draw operations in US-018, streaming in US-019."
     },
     {

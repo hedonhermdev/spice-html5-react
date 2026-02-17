@@ -26,6 +26,8 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Exclude old src/*.js and src/thirdparty/ from tsconfig to avoid declaration emit errors from legacy code
 - For codec modules (quic, lz), `noUncheckedIndexedAccess` requires `!` non-null assertions on all array index access — safe when protocol guarantees valid indices
 - Module-level singleton initialization (e.g., QuicEncoder) runs at import time; use `let` + lazy getter if deferred init is needed
+- Use `SpiceCanvas` interface ({ canvas: HTMLCanvasElement, context: CanvasRenderingContext2D }) instead of monkey-patching `context` onto canvas elements
+- Image cache keys must be `string` (not `bigint`) since TypeScript Record doesn't support bigint keys; use `String(id)` to convert
 
 ---
 
@@ -71,6 +73,46 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - `cancelFileXfer()` sets `cancelled = true` on the task; actual cancellation happens on next `fileXferRead()` call which sends VD_AGENT_FILE_XFER_STATUS_CANCELLED
 ---
 
+
+## Tue Feb 17 2026 - US-017 (Display channel — connection and surface management)
+- Converted src/display.js surface management to src/protocol/display.ts as ES6 class extending SpiceConn
+- **SpiceDisplayConn class** — SPICE display channel:
+  - `SurfaceEntry` interface: typed surface metadata (surfaceId, width, height, format, flags, canvas/context, drawCount)
+  - `SpiceCanvas` interface: typed wrapper for HTMLCanvasElement + CanvasRenderingContext2D (replaces original's `canvas.context` property hack)
+  - `ImageCache` type: `Record<string, ImageData>` keyed by bigint image descriptor ID as string
+  - `StreamEntry` interface: placeholder typed stream state for US-019
+  - `DisplaySurfaceCallback` interface: typed callback for surface create/destroy events
+  - `handleSurfaceCreate()`: creates canvas, validates format (32_xRGB or 32_ARGB), stores in `surfaces` record, handles primary surface setup (context.save, DOM append, height style, hookEvents)
+  - `handleSurfaceDestroy()`: dispatches to `deleteSurface()`
+  - `deleteSurface()`: removes canvas from DOM, unhooks events for primary surface, calls onSurface callback, deletes from surfaces record
+  - `destroySurfaces()`: iterates all surface IDs and deletes each
+  - `handleInvalList()`: processes INVAL_LIST messages, removes cached images by resource ID
+  - `cacheImage()` / `getCachedImage()` / `hasImageInCache()`: typed image cache accessors
+  - `getSurface()` / `getPrimarySurface()`: typed surface accessors
+  - `hookEvents()`: sets up focus listener for clipboard grab on primary surface canvas
+  - `unhookEvents()`: removes focus listener from primary surface canvas
+  - `cleanup()`: destroys surfaces, clears cache and streams, calls super.cleanup()
+- **processChannelMessage()**: dispatches all display message types:
+  - SURFACE_CREATE/DESTROY: fully implemented
+  - INVAL_LIST: fully implemented
+  - DRAW_*, COPY_BITS: stubbed with knownUnimplemented (US-018)
+  - STREAM_*: stubbed with knownUnimplemented (US-019)
+  - MODE, MARK, MONITORS_CONFIG, INVAL_ALL_*: stubbed with knownUnimplemented
+  - RESET: restores primary surface context
+- **Factory registration**: `registerChannelFactory(SpiceChannel.DISPLAY, SpiceDisplayConn)` at module load time
+- SSR safety: `typeof document === 'undefined'` guards on all DOM access
+- No `any` types
+- Typecheck and build pass
+- Files created: src/protocol/display.ts
+- Files modified: prd.json (US-017 passes: true)
+- **Learnings for future iterations:**
+  - The original display.js attached `context` directly to HTMLCanvasElement (`canvas.context = canvas.getContext("2d")`); the TS version uses a `SpiceCanvas` wrapper interface instead
+  - Image cache keys must be strings (not bigint) because TypeScript `Record<bigint, T>` is not supported; use `String(id)` to convert
+  - Surface entries use `Record<number, SurfaceEntry>` (not a sparse array) for type safety with `noUncheckedIndexedAccess`
+  - Draw operations (US-018) and streaming (US-019) are intentionally stubbed with `knownUnimplemented` — they should replace these stubs, not the surface management code
+  - The display channel auto-registers itself via `registerChannelFactory` at module load time; the main channel will pick it up when importing this module
+  - Input event hooking (mousemove, keydown, etc.) is NOT done in display.ts — the original attached Inputs.handle_* functions directly; the TS version defers this to the inputs channel or component layer
+---
 
 ## Tue Feb 17 2026 - US-013 (SpiceArrayBuffer and SpiceDataView helpers)
 - Converted src/spicearraybuffer.js to src/protocol/spicearraybuffer.ts
