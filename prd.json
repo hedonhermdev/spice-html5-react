@@ -113,7 +113,7 @@
         "Typecheck passes"
       ],
       "priority": 7,
-      "passes": false,
+      "passes": true,
       "notes": "Keep vendored JS as-is, just add .d.ts declarations. Do NOT attempt to rewrite jsbn/rsa in TypeScript."
     },
     {
@@ -128,7 +128,7 @@
         "Typecheck passes"
       ],
       "priority": 8,
-      "passes": false,
+      "passes": true,
       "notes": ""
     },
     {

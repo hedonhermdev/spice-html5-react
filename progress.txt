@@ -17,6 +17,8 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - Use `Serializable` interface (toBuffer/bufferSize) from spicemsg.ts for all client-to-server messages
 - Keep message data classes pure (no DOM event coupling); event extraction belongs in channel implementations
 - Use minimal interfaces (e.g., WireOwner) instead of importing concrete classes to break circular dependencies between protocol modules
+- Vendored thirdparty JS files go in src/protocol/thirdparty/ with companion .d.ts declaration files; tsconfig has allowJs:true, checkJs:false
+- Exclude old src/*.js and src/thirdparty/ from tsconfig to avoid declaration emit errors from legacy code
 
 ---
 
@@ -151,4 +153,53 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The WireOwner interface avoids circular dependency with SpiceConn (not yet implemented)
   - SpiceWireReader.cleanup() is important for connection teardown — the original had no explicit cleanup
   - The `while` loop guard should also check `this.needed > 0` to avoid infinite loop when callback resets needed to 0
+---
+## Tue Feb 17 2026 - US-007 (RSA ticket authentication)
+- Copied vendored thirdparty JS files (jsbn.js, rsa.js, prng4.js, rng.js, sha1.js) to src/protocol/thirdparty/
+- Created TypeScript declaration files (.d.ts) for each vendored library:
+  - jsbn.d.ts: BigInteger class with full method signatures
+  - rsa.d.ts: RSAKey class with public key operations
+  - prng4.d.ts: Arcfour PRNG backend
+  - rng.d.ts: SecureRandom class
+  - sha1.d.ts: rstr_sha1 and hex_sha1 functions
+- Rewrote src/ticket.js as src/protocol/ticket.ts:
+  - MGF1 mask generation function typed
+  - rsaPaddingAddPkcs1Oaep (OAEP padding) with typed parameters and return
+  - asnGetLength and findSequence ASN.1 DER parsing functions typed
+  - createRsaFromMb: typed RSA public key extraction from ArrayBuffer
+  - rsaEncrypt: typed RSA encryption with OAEP padding returning number[]
+- Updated tsconfig.json:
+  - Added allowJs: true, checkJs: false to support vendored JS imports
+  - Added exclusions for old src/*.js and src/thirdparty/ to prevent declaration emit errors
+- Files created: src/protocol/ticket.ts, src/protocol/thirdparty/{jsbn,rsa,prng4,rng,sha1}.{js,d.ts}
+- Files modified: tsconfig.json
+- No `any` types in ticket.ts (2 sparingly used in jsbn.d.ts for internal methods, allowed per PRD)
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - Vendored JS files need `allowJs: true` in tsconfig to be importable from TS; use `checkJs: false` to avoid type errors in vendored code
+  - Old src/*.js files must be excluded from tsconfig when allowJs is enabled, otherwise they trigger TS9005 declaration emit errors
+  - The original rng.js has a top-level `navigator` access that will fail in SSR/Node — this is acceptable since SPICE is browser-only, but note for React SSR
+  - The original jsbn.js also uses `navigator.appName` at module load time for engine detection (choosing am1/am2/am3)
+  - RSAKey.n and .e are set directly by createRsaFromMb, not via setPublic() — the .d.ts must allow direct property assignment
+  - MGF1 returns void (fills mask array in-place); the original JS checked `< 0` return but MGF1 never returns a value — simplified in TS
+  - createRsaFromMb is the factory function that should be registered via registerRsaFromMbFactory() in spicemsg.ts
+---
+## Tue Feb 17 2026 - US-008 (Bitmap format conversion)
+- Converted src/bitmap.js to src/protocol/bitmap.ts
+- Single exported function `convertSpiceBitmapToWeb(context, spiceBitmap)` typed with:
+  - `CanvasRenderingContext2D` context parameter (used for createImageData)
+  - `SpiceBitmap` input type (from spicetype.ts)
+  - `ImageData | undefined` return type
+- Imports typed enums: `SpiceBitmapFmt` (32BIT, RGBA) and `SpiceBitmapFlags` (TOP_DOWN)
+- Handles both top-down and bottom-up row ordering (bottom-up default)
+- BGR → RGB channel swap preserved exactly from original
+- Alpha handling: 255 for 32BIT format, original byte-0 read for RGBA format (matches original behavior)
+- No `any` types in code
+- Typecheck and build pass
+- Files created: src/protocol/bitmap.ts
+- **Learnings for future iterations:**
+  - The original bitmap.js RGBA alpha read uses `u8[src_offset]` (byte 0 = B channel) not `u8[src_offset + 3]` — this is likely a latent bug but preserved for faithful conversion
+  - The outer loop condition `offset < height * stride` uses stride (source-based) to control destination iteration — works when stride == 4 * width but may over-iterate with padding
+  - `noUncheckedIndexedAccess` requires non-null assertions (`!`) on Uint8Array indexed reads
+  - This is a small self-contained module with no circular dependency concerns
 ---
