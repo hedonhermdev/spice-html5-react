@@ -25,7 +25,15 @@
 // ---------------------------------------------------------------------------
 
 import { SpiceConn, type SpiceConnOptions } from './spiceconn';
-import { SpiceChannel, SpiceMsgInputs, SpiceMsgcInputs, SPICE_INPUT_MOTION_ACK_BUNCH } from './enums';
+import {
+    SpiceChannel,
+    SpiceMsgInputs,
+    SpiceMsgcInputs,
+    SpiceMouseMode,
+    SpiceMouseButton,
+    SpiceMouseButtonMask,
+    SPICE_INPUT_MOTION_ACK_BUNCH,
+} from './enums';
 import { registerChannelFactory } from './main';
 import {
     SpiceMiniData,
@@ -33,6 +41,10 @@ import {
     SpiceMsgInputsKeyModifiers,
     SpiceMsgcKeyDown,
     SpiceMsgcKeyUp,
+    SpiceMsgcMousePosition,
+    SpiceMsgcMouseMotion,
+    SpiceMsgcMousePress,
+    SpiceMsgcMouseRelease,
     type Serializable,
 } from './spicemsg';
 import { KeyNames } from '../utils/atKeynames';
@@ -47,6 +59,48 @@ function buildInputMsg(type: number, payload: Serializable): SpiceMiniData
     const msg = new SpiceMiniData();
     msg.buildMsg(type, payload);
     return msg;
+}
+
+// ---------------------------------------------------------------------------
+// Mouse button mapping helpers  (US-021)
+// ---------------------------------------------------------------------------
+
+/**
+ * Map a DOM MouseEvent.button value to a SPICE mouse button constant.
+ *
+ * DOM button mapping:
+ *   0 = left, 1 = middle, 2 = right, 3 = back, 4 = forward
+ *
+ * SPICE button mapping:
+ *   1 = left, 2 = middle, 3 = right, 4 = up (scroll), 5 = down (scroll)
+ */
+function domButtonToSpice(domButton: number): number
+{
+    switch (domButton)
+    {
+        case 0: return SpiceMouseButton.LEFT;
+        case 1: return SpiceMouseButton.MIDDLE;
+        case 2: return SpiceMouseButton.RIGHT;
+        default: return SpiceMouseButton.INVALID;
+    }
+}
+
+/**
+ * Map DOM MouseEvent.buttons bitmask to a SPICE buttons_state mask.
+ *
+ * DOM buttons bitmask:
+ *   1 = primary (left), 2 = secondary (right), 4 = auxiliary (middle)
+ *
+ * SPICE mask:
+ *   bit 0 = left, bit 1 = middle, bit 2 = right
+ */
+function domButtonsToMask(domButtons: number): number
+{
+    let mask = 0;
+    if (domButtons & 1) { mask |= SpiceMouseButtonMask.LEFT; }
+    if (domButtons & 4) { mask |= SpiceMouseButtonMask.MIDDLE; }
+    if (domButtons & 2) { mask |= SpiceMouseButtonMask.RIGHT; }
+    return mask;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +392,144 @@ export class SpiceInputsConn extends SpiceConn {
             this.updateModifier(e.metaKey, META_SCANCODE);
             this.modifiers.meta = e.metaKey ? 1 : 0;
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Mouse — public handler methods  (US-021)
+    //
+    // These translate DOM MouseEvent / WheelEvent into SPICE messages.
+    // The React component (or other DOM layer) calls these directly.
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle a DOM `mousemove` event.
+     *
+     * In client mode, sends absolute mouse position.
+     * In server mode, sends relative mouse motion (using movementX/Y
+     * which requires Pointer Lock API).
+     *
+     * @param e - The MouseEvent from the browser
+     * @param displayId - The display ID (usually 0)
+     */
+    handleMouseMove(e: MouseEvent, displayId: number = 0): void
+    {
+        if (this.state !== 'ready')
+        {
+            return;
+        }
+
+        // Throttle: skip if too many un-acked motions are queued
+        if (this.waitingForAck >= 2 * SPICE_INPUT_MOTION_ACK_BUNCH)
+        {
+            DEBUG > 0 && console.log("Discarding mouse motion");
+            return;
+        }
+
+        if (this.mouseMode === SpiceMouseMode.CLIENT)
+        {
+            const move = new SpiceMsgcMousePosition(
+                e.offsetX, e.offsetY, this.buttonState, displayId
+            );
+            const msg = buildInputMsg(SpiceMsgcInputs.MOUSE_POSITION, move);
+            this.sendMsg(msg);
+        }
+        else
+        {
+            const move = new SpiceMsgcMouseMotion(
+                e.movementX, e.movementY, this.buttonState, displayId
+            );
+            const msg = buildInputMsg(SpiceMsgcInputs.MOUSE_MOTION, move);
+            this.sendMsg(msg);
+        }
+
+        this.waitingForAck++;
+    }
+
+    /**
+     * Handle a DOM `mousedown` event.
+     *
+     * Translates the DOM button number to a SPICE mouse button,
+     * updates the local button state mask, and sends a mouse press.
+     *
+     * @param e - The MouseEvent from the browser
+     */
+    handleMouseDown(e: MouseEvent): void
+    {
+        if (this.state !== 'ready')
+        {
+            return;
+        }
+
+        const button = domButtonToSpice(e.button);
+        this.buttonState = domButtonsToMask(e.buttons);
+
+        const press = new SpiceMsgcMousePress(button, this.buttonState);
+        const msg = buildInputMsg(SpiceMsgcInputs.MOUSE_PRESS, press);
+        this.sendMsg(msg);
+
+        e.preventDefault();
+    }
+
+    /**
+     * Handle a DOM `mouseup` event.
+     *
+     * @param e - The MouseEvent from the browser
+     */
+    handleMouseUp(e: MouseEvent): void
+    {
+        if (this.state !== 'ready')
+        {
+            return;
+        }
+
+        const button = domButtonToSpice(e.button);
+        this.buttonState = domButtonsToMask(e.buttons);
+
+        const release = new SpiceMsgcMouseRelease(button, this.buttonState);
+        const msg = buildInputMsg(SpiceMsgcInputs.MOUSE_RELEASE, release);
+        this.sendMsg(msg);
+
+        e.preventDefault();
+    }
+
+    /**
+     * Handle a DOM `wheel` event (scroll up/down).
+     *
+     * Sends both a press and immediate release for the scroll button.
+     *
+     * @param e - The WheelEvent from the browser
+     */
+    handleMouseWheel(e: WheelEvent): void
+    {
+        if (this.state !== 'ready')
+        {
+            return;
+        }
+
+        const button = e.deltaY < 0
+            ? SpiceMouseButton.UP
+            : SpiceMouseButton.DOWN;
+
+        const press = new SpiceMsgcMousePress(button, 0);
+        const pressMsg = buildInputMsg(SpiceMsgcInputs.MOUSE_PRESS, press);
+        this.sendMsg(pressMsg);
+
+        const release = new SpiceMsgcMouseRelease(button, 0);
+        const releaseMsg = buildInputMsg(SpiceMsgcInputs.MOUSE_RELEASE, release);
+        this.sendMsg(releaseMsg);
+
+        e.preventDefault();
+    }
+
+    /**
+     * Handle a DOM `contextmenu` event (right-click menu).
+     * Simply prevents the default browser context menu.
+     *
+     * @param e - The MouseEvent from the browser
+     */
+    handleContextMenu(e: MouseEvent): void
+    {
+        e.preventDefault();
     }
 }
 
