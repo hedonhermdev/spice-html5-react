@@ -31,47 +31,37 @@ Started: Tue Feb 17 19:37:24 IST 2026
 
 ---
 
-## Tue Feb 17 2026 - US-016 (Main connection channel — VD agent communication)
-- Extended src/protocol/main.ts with full VD agent communication support
-- **File transfer implementation:**
-  - `FileXferState` as const: PENDING, TRANSFERRING, COMPLETED, FAILED, CANCELLED
-  - `FileXferTask` interface: typed task with id, file, state, cancelled, readBytes
-  - `FileXferProgressCallback` and `FileXferCompleteCallback` typed callback interfaces
-  - `fileXferStart(file)`: creates task, sends VD_AGENT_FILE_XFER_START to agent
-  - `handleFileXferStatus()`: dispatches CAN_SEND_DATA, CANCELLED, ERROR, SUCCESS using `VdAgentFileXferStatus` constants
-  - `fileXferRead()`: chunk-based file reading with FileReader API, arrow function for `this` binding, token flow control with queue
-  - `fileXferCompleted()`: cleanup + callback notification on success/failure
-  - `cancelFileXfer(taskId)`: public method to cancel in-progress transfers
-  - `fileXferReadQueue`: drains on AGENT_TOKEN receipt alongside the main agent message queue
-- **Clipboard implementation:**
-  - `ClipboardCallback` typed interface for clipboard events
-  - `handleClipboardGrab()`: agent announces clipboard data, client requests it via VD_AGENT_CLIPBOARD_REQUEST
-  - `handleClipboardReceive()`: deserializes clipboard data, writes to browser clipboard via navigator.clipboard.writeText, calls onClipboard callback
-  - `handleClipboardSend()`: reads browser clipboard via navigator.clipboard.readText, sends as VD_AGENT_CLIPBOARD
-  - `sendClipboardGrab()`: public method for browser-initiated clipboard sharing to agent
-  - All clipboard message classes use `hasClipboardSelection` for caps-aware wire format (selection prefix when supported)
-- **Agent data dispatch (handleAgentData):**
-  - ANNOUNCE_CAPABILITIES: unchanged from US-015
-  - FILE_XFER_STATUS: dispatches to `handleFileXferStatus()` (was knownUnimplemented stub)
-  - CLIPBOARD_GRAB: dispatches to `handleClipboardGrab()` (was stub)
-  - CLIPBOARD: dispatches to `handleClipboardReceive()` (was stub)
-  - CLIPBOARD_REQUEST: dispatches to `handleClipboardSend()` (was stub)
-  - CLIPBOARD_RELEASE: no-op (unchanged)
-- **Agent token handling (handleAgentToken):**
-  - Flushes main agent message queue (unchanged)
-  - Now also drains `fileXferReadQueue` while tokens are available
-- SSR safety: `typeof navigator !== 'undefined'` guard on all clipboard API access
-- Arrow functions used for FileReader.onload to maintain `this` binding (no `_this` pattern)
-- No `any` types
-- Typecheck and build pass
-- Files modified: src/protocol/main.ts, prd.json (US-016 passes: true)
+## US-030: Package entry point and final build verification (PASSED)
+- **Story:** As a developer, I need the package entry point to export all public API and verify the final build produces correct ESM, CJS, and type declaration outputs.
+- **What was done:**
+  - Updated src/index.ts with full public API: SpiceDisplay component, useSpice hook, all public types, protocol layer re-export
+  - Added `exports` field to package.json with proper ESM/CJS/types conditional exports
+  - Deleted 25 old JavaScript source files (all replaced by TypeScript equivalents)
+  - Deleted old src/thirdparty/ directory (browser-es-module-loader + vendored crypto JS)
+  - Deleted old demo files: spice.html, spice_auto.html, spice.css
+  - Deleted old build system: Makefile, package.json.in
+  - Cleaned up tsconfig.json exclude entries (removed obsolete src/*.js and src/thirdparty exclusions)
+  - Verified: `npx tsc --noEmit` passes cleanly
+  - Verified: `npm run build` produces 34 modules — ESM (251KB), CJS (164KB), source maps, .d.ts declarations
+  - Verified: `npm pack --dry-run` produces 76 files, 487.5 kB tarball
+  - No `any` types in public API surface
 - **Learnings for future iterations:**
-  - The original SpiceFileXferTask (filexfer.js) used DOM manipulation for progress bars; the TS version uses typed callback interfaces instead (onFileXferProgress, onFileXferComplete) — DOM rendering is left to the React component layer
-  - File transfer uses FileReader.readAsArrayBuffer() with FileReader.onload arrow callback; the result is typed as `ProgressEvent<FileReader>` and the result checked with `instanceof ArrayBuffer`
-  - Clipboard message classes (SpiceMsgClipboardGrab, SpiceMsgClipboardReceive, etc.) accept a `caps: number[]` array and use `hasClipboardSelection()` helper to determine wire format; always pass `this.agentCaps`
-  - SpiceMsgClipboardReceive constructor expects `{ data: ArrayBuffer }` — not the full SpiceMsgMainAgentData; extract `.data` before passing
-  - `cancelFileXfer()` sets `cancelled = true` on the task; actual cancellation happens on next `fileXferRead()` call which sends VD_AGENT_FILE_XFER_STATUS_CANCELLED
+  - Two separate thirdparty directories exist: src/thirdparty/ (old, deletable) and src/protocol/thirdparty/ (new, with .d.ts files, actively imported — must keep)
+  - allowJs must remain true in tsconfig.json because src/protocol/thirdparty/*.js files are imported by TS code
 ---
+
+## MIGRATION COMPLETE
+All 29 user stories (US-002 through US-030) have been implemented and pass.
+The spice-html5 project has been fully migrated from vanilla JavaScript to a React + TypeScript component library.
+
+### Final package summary:
+- **Package:** @anthropic/spice-html5-react@0.1.0
+- **Output:** ESM (251KB) + CJS (164KB) + source maps + .d.ts declarations
+- **Modules:** 34 total (protocol layer, React components, hooks, utilities)
+- **Tarball:** 76 files, 487.5 kB
+- **TypeScript:** strict mode, noUncheckedIndexedAccess, no `any` types
+- **React:** SpiceDisplay component with forwardRef + imperative handle, useSpice hook
+- **Protocol:** Full SPICE client (display, inputs, cursor, audio, file transfer, port, resize)
 
 
 ## Tue Feb 17 2026 - US-017 (Display channel — connection and surface management)
