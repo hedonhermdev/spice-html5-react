@@ -286,7 +286,7 @@
         "Typecheck passes"
       ],
       "priority": 18,
-      "passes": false,
+      "passes": true,
       "notes": "Extends US-017. Depends on US-009 (QUIC), US-010 (LZ), US-008 (bitmap)."
     },
     {

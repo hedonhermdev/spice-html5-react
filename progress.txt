@@ -168,6 +168,67 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - SpiceInputsLike interface (mouseMode property) allows the main channel to set mouse mode on the inputs channel without importing the concrete class
   - The original main.js assigned `this.cursor = new SpicePlaybackConn(conn)` for playback channels — this was a bug in the original; the TS version correctly uses `this.channels.playback`
   - Agent token flow control: `agentTokens` decrements on each sent message; messages queue in `agentMsgQueue` when tokens are exhausted
-  - The `~0 >>> 0` pattern gives unsigned 32-bit max value (4294967295) for agent start tokens
+   - The `~0 >>> 0` pattern gives unsigned 32-bit max value (4294967295) for agent start tokens
 ---
+
+## Tue Feb 17 2026 - US-018 (Display channel — draw operations and image decompression)
+- Replaced all draw operation stubs in src/protocol/display.ts with full implementations
+- **Draw COPY (handleDrawCopy):**
+  - Image decompression dispatch by SpiceImageType: QUIC, LZ_RGB, BITMAP, JPEG, JPEG_ALPHA, FROM_CACHE, FROM_CACHE_LOSSLESS, SURFACE
+  - QUIC: calls `convertSpiceQuicToWeb()` from quic.ts, checks QuicImageType.RGBA for alpha
+  - LZ_RGB: calls `convertSpiceLzToWeb()` from lz.ts, checks LzImageType.RGBA for alpha
+  - BITMAP: calls `convertSpiceBitmapToWeb()` from bitmap.ts, checks SpiceBitmapFmt._32BIT for opaque
+  - JPEG: async decode via Image element onload, data URI with percent-encoded binary
+  - JPEG_ALPHA: JPEG + LZ alpha channel composited via globalCompositeOperation 'source-in'
+  - FROM_CACHE / FROM_CACHE_LOSSLESS: retrieves ImageData from `this.cache` by stringified bigint key
+  - SURFACE: getImageData from source surface context, computes zeroed srcArea
+  - All paths use drawCopyHelper for final rendering and caching
+- **Draw FILL (handleDrawFill):**
+  - Solid brush fill using canvas fillStyle with RGB color extraction from 32-bit color value
+  - Debug dump canvas creation when DUMP_DRAWS is enabled
+  - Increments surface drawCount
+- **Copy Bits (handleCopyBits):**
+  - Copies region within same surface via getImageData + putImageDataWithAlpha
+  - Width/height clamped to canvas bounds minus source position
+- **Helper functions (module-level):**
+  - `putImageDataWithAlpha()`: renders ImageData to temp canvas, draws with drawImage for alpha compositing
+  - `stripAlpha()`: forces alpha=255 on all pixels (for xRGB surfaces receiving alpha images)
+- **drawCopyHelper (private method):**
+  - Handles alpha blending decision (stripAlpha for xRGB, putImageDataWithAlpha for ARGB, putImageData for opaque)
+  - Image caching when SpiceImageFlags.CACHE_ME is set on descriptor
+  - Debug canvas dump when DUMP_DRAWS is enabled
+- **handleDrawJpeg (private method):**
+  - Async JPEG decode via Image element with data URI
+  - Arrow function onload closure captures `this` and all parameters (no `img.o` property hack)
+  - Handles surface destruction during async load gracefully (temp canvas fallback)
+  - JPEG_ALPHA compositing: putImageData alpha, globalCompositeOperation 'source-in', drawImage JPEG
+  - GC hint: sets img.src to EMPTY_GIF_IMAGE after plain JPEG draw
+  - Caches result via SpiceImageFlags.CACHE_ME
+- **logDraw (private method):**
+  - Typed debug logging for draw commands using DrawData structural interface
+  - Handles SpiceCopy (srcBitmap, srcArea, ropDescriptor, scaleMode, mask) and SpiceFill (brush) data shapes
+- **New imports:**
+  - SpiceImageType, SpiceImageFlags, SpiceRopd, SpiceClipType, SpiceBrushType, SpiceBitmapFmt, LzImageType from enums
+  - SpiceMsgDisplayDrawCopy, SpiceMsgDisplayDrawFill, SpiceMsgDisplayCopyBits, SpiceMsgDisplayBase from spicemsg
+  - SpiceRect, SpiceImage, SpiceImageDescriptor from spicetype
+  - convertSpiceQuicToWeb, QuicImageType from quic
+  - convertSpiceLzToWeb from lz
+  - convertSpiceBitmapToWeb from bitmap
+  - DUMP_DRAWS, EMPTY_GIF_IMAGE from debug
+- **New interfaces:**
+  - DrawCopyParams: typed parameter object for drawCopyHelper
+  - DrawData: structural union interface for logDraw debug output
+- SSR safety: typeof document guards on all DOM access (createElement, getElementById)
+- No `any` types
+- Typecheck and build pass
+- Files modified: src/protocol/display.ts, prd.json (US-018 passes: true)
+- **Learnings for future iterations:**
+  - The original display.js attached properties directly to Image elements (e.g., `img.o`, `img.alpha_img`); the TS version uses arrow function closures instead to maintain type safety and capture `this`
+  - JPEG decode is inherently asynchronous (Image.onload); the handler must guard against surface destruction during the async gap
+  - EMPTY_GIF_IMAGE (from utils/debug.ts) is used as a GC hint: setting img.src to it after draw allows the browser to reclaim the decoded JPEG data, preventing memory leaks during video playback
+  - `putImageDataWithAlpha` creates a temp canvas for every call — this is a known performance concern but matches the original behavior
+  - Image cache keys are stringified bigints (String(descriptor.id)) due to TypeScript Record not supporting bigint keys
+  - The logDraw method uses a structural DrawData interface rather than importing concrete SpiceCopy/SpiceFill types to avoid coupling debug output to specific message shapes
+---
+
 
