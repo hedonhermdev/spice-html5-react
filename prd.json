@@ -255,7 +255,7 @@
         "Typecheck passes"
       ],
       "priority": 16,
-      "passes": false,
+      "passes": true,
       "notes": "Extends US-015. Depends on US-002 for VD_AGENT_* constants."
     },
     {

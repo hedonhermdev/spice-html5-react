@@ -24,8 +24,9 @@
 **
 **      US-015: Core session management — INIT, CHANNELS_LIST, MOUSE_MODE
 **              message handling and sub-channel spawning.
-**      US-016 (future): VD agent communication — agent messages, clipboard,
-**              file transfer will be added to this class.
+**      US-016: VD agent communication — agent data dispatch, clipboard
+**              sharing (grab/receive/send/request), file transfer
+**              initiation and progress tracking, monitor resize.
 **--------------------------------------------------------------------------*/
 
 import {
@@ -64,6 +65,61 @@ import {
 
 import { SpiceConn, SpiceConnOptions, ConnectionState } from './spiceconn';
 import { DEBUG } from '../utils/debug';
+
+// ---------------------------------------------------------------------------
+// File transfer task types
+// ---------------------------------------------------------------------------
+
+/**
+ * State of an individual file transfer task.
+ */
+export const FileXferState = {
+    PENDING: 'pending',
+    TRANSFERRING: 'transferring',
+    COMPLETED: 'completed',
+    FAILED: 'failed',
+    CANCELLED: 'cancelled',
+} as const;
+
+export type FileXferStateValue = typeof FileXferState[keyof typeof FileXferState];
+
+/**
+ * Represents a file transfer task managed by the main channel.
+ * Tracks state, progress, and the file being transferred.
+ */
+export interface FileXferTask {
+    /** Unique task ID assigned by the client */
+    id: number;
+    /** The File object being transferred */
+    file: File;
+    /** Current state of the transfer */
+    state: FileXferStateValue;
+    /** Whether the user has cancelled this transfer */
+    cancelled: boolean;
+    /** Byte offset for next read (used when re-queued after token exhaustion) */
+    readBytes: number;
+}
+
+/**
+ * Callback for file transfer progress events.
+ */
+export interface FileXferProgressCallback {
+    (taskId: number, bytesTransferred: number, totalBytes: number, filename: string): void;
+}
+
+/**
+ * Callback for file transfer completion events.
+ */
+export interface FileXferCompleteCallback {
+    (taskId: number, filename: string, error?: string): void;
+}
+
+/**
+ * Callback for clipboard events (text received from guest).
+ */
+export interface ClipboardCallback {
+    (text: string): void;
+}
 
 // ---------------------------------------------------------------------------
 // Channel map — typed registry for spawned sub-channels
@@ -151,11 +207,23 @@ export class SpiceMainConn extends SpiceConn {
         extra: [],
     };
 
-    // -- VD Agent state (prepared for US-016) --
+    // -- VD Agent state --
     agentConnected: boolean = false;
     agentTokens: number = 0;
     agentMsgQueue: SpiceMiniData[] = [];
     agentCaps: number[] = [0];
+
+    // -- File transfer state --
+    fileXferTasks: Record<number, FileXferTask> = {};
+    fileXferTaskId: number = 0;
+    fileXferReadQueue: FileXferTask[] = [];
+
+    // -- File transfer callbacks --
+    onFileXferProgress: FileXferProgressCallback | undefined;
+    onFileXferComplete: FileXferCompleteCallback | undefined;
+
+    // -- Clipboard callback --
+    onClipboard: ClipboardCallback | undefined;
 
     constructor(options: SpiceConnOptions)
     {
@@ -615,17 +683,29 @@ export class SpiceMainConn extends SpiceConn {
         const tokens = new SpiceMsgMainAgentTokens(msg.data);
         this.agentTokens += tokens.numTokens;
         this.sendAgentMessageQueue();
+
+        // Drain the file transfer read queue while we have tokens
+        let remainingTokens = this.agentTokens;
+        while (remainingTokens > 0 && this.fileXferReadQueue.length > 0)
+        {
+            const xferTask = this.fileXferReadQueue.shift();
+            if (xferTask)
+            {
+                this.fileXferRead(xferTask, xferTask.readBytes);
+                remainingTokens--;
+            }
+        }
+
         return true;
     }
 
     // -----------------------------------------------------------------------
-    // Agent data handling — stub dispatches for US-016
+    // Agent data handling — full dispatch for US-016
     // -----------------------------------------------------------------------
 
     /**
-     * Handle incoming VD agent data.  Full implementation will be
-     * added in US-016.  For now, handles ANNOUNCE_CAPABILITIES and
-     * marks other agent message types as known-unimplemented.
+     * Handle incoming VD agent data.  Dispatches to clipboard and file
+     * transfer handlers based on agent message type.
      */
     private handleAgentData(msg: SpiceMiniData): boolean
     {
@@ -655,41 +735,30 @@ export class SpiceMainConn extends SpiceConn {
 
         if (agentData.type === VdAgentMsg.FILE_XFER_STATUS)
         {
-            // Will be fully handled in US-016
-            this.knownUnimplemented(
-                agentData.type,
-                "VD Agent File Xfer Status"
-            );
+            if (agentData.data)
+            {
+                this.handleFileXferStatus(
+                    new VDAgentFileXferStatusMessage(agentData.data)
+                );
+            }
             return true;
         }
 
         if (agentData.type === VdAgentMsg.CLIPBOARD_GRAB)
         {
-            // Will be fully handled in US-016
-            this.knownUnimplemented(
-                agentData.type,
-                "VD Agent Clipboard Grab"
-            );
+            this.handleClipboardGrab();
             return true;
         }
 
         if (agentData.type === VdAgentMsg.CLIPBOARD)
         {
-            // Will be fully handled in US-016
-            this.knownUnimplemented(
-                agentData.type,
-                "VD Agent Clipboard"
-            );
+            this.handleClipboardReceive(agentData);
             return true;
         }
 
         if (agentData.type === VdAgentMsg.CLIPBOARD_REQUEST)
         {
-            // Will be fully handled in US-016
-            this.knownUnimplemented(
-                agentData.type,
-                "VD Agent Clipboard Request"
-            );
+            this.handleClipboardSend();
             return true;
         }
 
@@ -704,7 +773,341 @@ export class SpiceMainConn extends SpiceConn {
     }
 
     // -----------------------------------------------------------------------
-    // Resize window — delegates to VD agent (for US-016 / US-025)
+    // File transfer — initiation and progress tracking
+    // -----------------------------------------------------------------------
+
+    /**
+     * Start a file transfer to the guest.  Creates a tracking task and
+     * sends the VD_AGENT_FILE_XFER_START message to the agent.
+     */
+    fileXferStart(file: File): void
+    {
+        const taskId = this.fileXferTaskId++;
+        const task: FileXferTask = {
+            id: taskId,
+            file: file,
+            state: FileXferState.PENDING,
+            cancelled: false,
+            readBytes: 0,
+        };
+        this.fileXferTasks[taskId] = task;
+
+        const xferStart = new VDAgentFileXferStartMessage(
+            taskId,
+            file.name,
+            file.size
+        );
+        this.sendAgentMessage(VdAgentMsg.FILE_XFER_START, xferStart);
+    }
+
+    /**
+     * Handle a file transfer status message from the agent.
+     * Dispatches based on status result code.
+     */
+    private handleFileXferStatus(
+        fileXferStatus: VDAgentFileXferStatusMessage
+    ): void
+    {
+        const xferTask = this.fileXferTasks[fileXferStatus.id];
+        if (!xferTask)
+        {
+            return;
+        }
+
+        let xferError: string | undefined;
+
+        switch (fileXferStatus.result)
+        {
+            case VdAgentFileXferStatus.CAN_SEND_DATA:
+                xferTask.state = FileXferState.TRANSFERRING;
+                this.fileXferRead(xferTask);
+                return;
+            case VdAgentFileXferStatus.CANCELLED:
+                xferError = "transfer is cancelled by spice agent";
+                xferTask.state = FileXferState.CANCELLED;
+                break;
+            case VdAgentFileXferStatus.ERROR:
+                xferError = "some errors occurred in the spice agent";
+                xferTask.state = FileXferState.FAILED;
+                break;
+            case VdAgentFileXferStatus.SUCCESS:
+                xferTask.state = FileXferState.COMPLETED;
+                break;
+            default:
+                xferError = "unhandled status type: " + fileXferStatus.result;
+                xferTask.state = FileXferState.FAILED;
+                break;
+        }
+
+        this.fileXferCompleted(xferTask, xferError);
+    }
+
+    /**
+     * Read a chunk of file data and send it to the agent.
+     * If no agent tokens are available, queues the task for later.
+     */
+    private fileXferRead(fileXferTask: FileXferTask, startByte?: number): void
+    {
+        const FILE_XFER_CHUNK_SIZE = 32 * VD_AGENT_MAX_DATA_SIZE;
+
+        if (!fileXferTask ||
+            !this.fileXferTasks[fileXferTask.id] ||
+            (startByte !== undefined && startByte > 0 &&
+             startByte === fileXferTask.file.size))
+        {
+            return;
+        }
+
+        if (fileXferTask.cancelled)
+        {
+            const xferStatus = new VDAgentFileXferStatusMessage(
+                fileXferTask.id,
+                VdAgentFileXferStatus.CANCELLED
+            );
+            this.sendAgentMessage(
+                VdAgentMsg.FILE_XFER_STATUS,
+                xferStatus
+            );
+            fileXferTask.state = FileXferState.CANCELLED;
+            delete this.fileXferTasks[fileXferTask.id];
+            return;
+        }
+
+        const sb = startByte ?? 0;
+        const eb = Math.min(
+            sb + FILE_XFER_CHUNK_SIZE,
+            fileXferTask.file.size
+        );
+
+        if (!this.agentTokens)
+        {
+            fileXferTask.readBytes = sb;
+            this.fileXferReadQueue.push(fileXferTask);
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (e: ProgressEvent<FileReader>): void =>
+        {
+            const result = e.target?.result;
+            if (!(result instanceof ArrayBuffer))
+            {
+                return;
+            }
+
+            const xferData = new VDAgentFileXferDataMessage(
+                fileXferTask.id,
+                result.byteLength,
+                result
+            );
+            this.sendAgentMessage(
+                VdAgentMsg.FILE_XFER_DATA,
+                xferData
+            );
+            this.fileXferRead(fileXferTask, eb);
+
+            // Notify progress callback
+            if (this.onFileXferProgress)
+            {
+                this.onFileXferProgress(
+                    fileXferTask.id,
+                    eb,
+                    fileXferTask.file.size,
+                    fileXferTask.file.name
+                );
+            }
+        };
+
+        const slice = fileXferTask.file.slice(sb, eb);
+        reader.readAsArrayBuffer(slice);
+    }
+
+    /**
+     * Mark a file transfer as completed (success or failure) and
+     * clean up the task.
+     */
+    private fileXferCompleted(
+        fileXferTask: FileXferTask,
+        error?: string
+    ): void
+    {
+        if (error)
+        {
+            this.logErr(error);
+            fileXferTask.state = FileXferState.FAILED;
+        }
+        else
+        {
+            this.logInfo(
+                "transfer of '" + fileXferTask.file.name +
+                "' was successful"
+            );
+            fileXferTask.state = FileXferState.COMPLETED;
+        }
+
+        // Notify completion callback
+        if (this.onFileXferComplete)
+        {
+            this.onFileXferComplete(
+                fileXferTask.id,
+                fileXferTask.file.name,
+                error
+            );
+        }
+
+        delete this.fileXferTasks[fileXferTask.id];
+    }
+
+    /**
+     * Cancel an in-progress file transfer by task ID.
+     * The transfer will be cancelled on the next read attempt.
+     */
+    cancelFileXfer(taskId: number): void
+    {
+        const task = this.fileXferTasks[taskId];
+        if (task)
+        {
+            task.cancelled = true;
+            task.state = FileXferState.CANCELLED;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Clipboard handling
+    // -----------------------------------------------------------------------
+
+    /**
+     * Handle clipboard grab from the agent.  The agent is indicating
+     * that it has clipboard data; we respond by requesting it.
+     */
+    private handleClipboardGrab(): void
+    {
+        DEBUG > 1 && console.log("handling clipboard grab from agent");
+
+        const clipboardType = VdAgentClipboard.UTF8_TEXT;
+        const clipboardRequest = new SpiceMsgClipboardRequest(
+            clipboardType,
+            this.agentCaps
+        );
+        this.sendAgentMessage(
+            VdAgentMsg.CLIPBOARD_REQUEST,
+            clipboardRequest
+        );
+    }
+
+    /**
+     * Handle clipboard data received from the agent.
+     * Writes UTF-8 text to the browser clipboard if available.
+     */
+    private handleClipboardReceive(
+        agentData: SpiceMsgMainAgentData
+    ): void
+    {
+        DEBUG > 1 && console.log("received clipboard data from agent");
+
+        if (!agentData.data)
+        {
+            return;
+        }
+
+        const receivedClipboard = new SpiceMsgClipboardReceive(
+            { data: agentData.data },
+            this.agentCaps
+        );
+
+        if (receivedClipboard.type === VdAgentClipboard.UTF8_TEXT)
+        {
+            const text = receivedClipboard.getText();
+
+            // Notify clipboard callback if registered
+            if (this.onClipboard)
+            {
+                this.onClipboard(text);
+            }
+
+            // Write to browser clipboard if available
+            if (typeof navigator !== 'undefined' &&
+                navigator.clipboard &&
+                navigator.clipboard.writeText)
+            {
+                navigator.clipboard.writeText(text).catch(
+                    (err: unknown) =>
+                    {
+                        console.warn(
+                            "Failed to write to navigator clipboard:",
+                            err
+                        );
+                    }
+                );
+            }
+        }
+        else
+        {
+            console.log(
+                "Unsupported clipboard type:",
+                receivedClipboard.type
+            );
+        }
+    }
+
+    /**
+     * Handle clipboard data request from the agent.  The agent wants
+     * the browser's clipboard data; we read it and send it back.
+     */
+    private handleClipboardSend(): void
+    {
+        DEBUG > 1 && console.log("sending clipboard data to agent");
+
+        if (typeof navigator !== 'undefined' &&
+            navigator.clipboard &&
+            navigator.clipboard.readText)
+        {
+            navigator.clipboard.readText().then(
+                (text: string) =>
+                {
+                    const clipboardType = VdAgentClipboard.UTF8_TEXT;
+                    const clipboardMsg = new SpiceMsgClipboardSend(
+                        clipboardType,
+                        text,
+                        this.agentCaps
+                    );
+                    this.sendAgentMessage(
+                        VdAgentMsg.CLIPBOARD,
+                        clipboardMsg
+                    );
+                }
+            ).catch(
+                (err: unknown) =>
+                {
+                    console.log("Failed to read clipboard:", err);
+                }
+            );
+        }
+    }
+
+    /**
+     * Send a clipboard grab to the agent.  Tells the agent that the
+     * browser has clipboard data and the agent should request it.
+     */
+    sendClipboardGrab(): void
+    {
+        DEBUG > 1 && console.log(
+            "browser is asking agent to grab clipboard"
+        );
+
+        const clipboardType = VdAgentClipboard.UTF8_TEXT;
+        const grabMessage = new SpiceMsgClipboardGrab(
+            clipboardType,
+            this.agentCaps
+        );
+        this.sendAgentMessage(
+            VdAgentMsg.CLIPBOARD_GRAB,
+            grabMessage
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Resize window — delegates to VD agent
     // -----------------------------------------------------------------------
 
     /**
