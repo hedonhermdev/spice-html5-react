@@ -251,4 +251,25 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Stream message classes: SpiceMsgDisplayStreamCreate has .id, .surfaceId, .codecType, .streamWidth, .streamHeight, .dest, .clip; SpiceMsgDisplayStreamData has .base (SpiceStreamDataHeader with .id, .multiMediaTime) and .data (Uint8Array)
 ---
 
+## US-020: Keyboard input channel
+- **Status:** PASS
+- **Commit:** 045f93e feat: [US-020] - Keyboard input channel
+- **Files created:** src/protocol/inputs.ts (348 lines)
+- **What was done:**
+  - Created SpiceInputsConn class extending SpiceConn with channel factory registration
+  - Implemented processChannelMessage() for INPUTS_INIT, KEY_MODIFIERS, MOUSE_MOTION_ACK server messages
+  - handleKeyDown(e): translates KeyboardEvent to AT make scancode via keycodeToStartScan(), syncs modifier state, sends SPICE_MSGC_INPUTS_KEY_DOWN
+  - handleKeyUp(e): translates to AT break scancode via keycodeToEndScan(), sends SPICE_MSGC_INPUTS_KEY_UP
+  - sendCtrlAltDel(): sends Ctrl+Alt+Del key sequence with modifier state preservation
+  - ModifierState tracking (shift, ctrl, alt, meta) with auto-sync on focus changes via checkAndUpdateModifiers()
+  - Private updateModifier() helper sends corrective press/release messages
+  - Mouse state properties (mouseX, mouseY, buttonState, waitingForAck, mouseMode) stubbed for US-021
+  - buildInputMsg() helper wraps SpiceMiniData instance construction
+- **Learnings for future iterations:**
+  - SpiceMiniData.buildMsg() is an instance method, not static — must create new SpiceMiniData() first then call .buildMsg()
+  - msg.data in processChannelMessage can be undefined — guard with `if (!msg.data) { return true; }`
+  - Meta key scancode uses the codeToScancode extended encoding: 0xE0 | (0x5B << 8) = MetaLeft, not the old 0xE0B5
+  - Break codes: single-byte keys use code | 0x80, extended keys use code | 0x8000
+---
+
 

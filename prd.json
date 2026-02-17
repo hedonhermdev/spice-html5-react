@@ -319,7 +319,7 @@
         "Typecheck passes"
       ],
       "priority": 20,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-005 for scancode maps, US-014 for base class."
     },
     {
