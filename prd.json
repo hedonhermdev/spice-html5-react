@@ -353,7 +353,7 @@
         "Typecheck passes"
       ],
       "priority": 22,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-014 for base class."
     },
     {
@@ -370,10 +370,7 @@
         "Typecheck passes"
       ],
       "priority": 23,
-      "passes": false,
-      "notes": "Depends on US-011 (WebM), US-014 (base class)."
-    },
-    {
+      "passes": true,
       "id": "US-024",
       "title": "File transfer module",
       "description": "As a developer, I need the file transfer module rewritten in TypeScript with typed transfer task state machine.",

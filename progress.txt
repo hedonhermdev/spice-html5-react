@@ -287,7 +287,35 @@ Started: Tue Feb 17 19:37:24 IST 2026
 - **Learnings for future iterations:**
   - DOM MouseEvent.button: 0=left, 1=middle, 2=right; MouseEvent.buttons bitmask: 1=left, 2=right, 4=middle (note right/middle swap vs button!)
   - Server mode mouse requires Pointer Lock API (document.pointerLockElement); the component layer handles requesting pointer lock, inputs channel just reads movementX/Y
-  - In the original code, mouse handlers were standalone functions with `this` bound to the canvas element; in TS they are proper methods on SpiceInputsConn
+   - In the original code, mouse handlers were standalone functions with `this` bound to the canvas element; in TS they are proper methods on SpiceInputsConn
+---
+
+## US-022: Cursor channel and software cursor
+- **Status:** PASS
+- **Commit:** 6789f46 feat: [US-022] - Cursor channel and software cursor
+- **Files created:**
+  - src/protocol/cursor.ts — SpiceCursorConn class extending SpiceConn
+  - src/protocol/simulatecursor.ts — software cursor simulation fallback
+- **What was done:**
+  - SpiceCursorConn handles all cursor messages: INIT, SET, MOVE, HIDE, TRAIL, RESET, INVAL_ONE, INVAL_ALL
+  - CURSOR_SET renders ALPHA-type cursors as CSS data-URI cursors via createRgbaPng
+  - Falls back to SpiceSimulateCursor for browsers that don't support data URI cursors
+  - CURSOR_INIT updates parent inputs channel mouse position when in server mode
+  - CURSOR_HIDE sets cursor to "none"; CURSOR_RESET sets cursor to "auto"
+  - MOVE, TRAIL, INVAL_ONE use knownUnimplemented; INVAL_ALL logs debug message
+  - simulatecursor.ts includes inline SHA-1 implementation (replaces thirdparty/sha1.js dependency)
+  - ICO/CUR binary header construction for .cur file generation
+  - Simulated cursor uses positioned <img> element with pointer-events:none
+  - Closure-based mousemove handler stored on CursorOwner for proper cleanup
+  - SSR safety: guards on `typeof document` and `typeof window`
+  - Channel factory registration at module scope
+  - cleanup() removes simulated cursor element and calls super.cleanup()
+- **Learnings for future iterations:**
+  - SpiceCursorHeader has camelCase properties: hotSpotX, hotSpotY (not hot_spot_x, hot_spot_y)
+  - SpiceCursor.header can be null when flags & NONE is set — must guard before accessing
+  - addEventListener with `this` binding doesn't work cleanly in strict TS — use closure pattern instead
+  - CursorOwner interface stores both the simulated cursor element and its event handler for proper cleanup
+  - The parent's inputs channel is accessed via type assertion to avoid circular imports
 ---
 
 
