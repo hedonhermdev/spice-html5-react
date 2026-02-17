@@ -4,6 +4,11 @@ Started: Tue Feb 17 19:37:24 IST 2026
 ## Codebase Patterns
 - Use `getBigUint64` (bigint) for 64-bit protocol fields instead of the original custom SpiceDataView.getUint64 (lossy Number)
 - Use `as const` objects (not TypeScript enums) for protocol constants — see enums.ts pattern
+- Use `Record<number, number>` for numeric keyCode-to-scancode maps instead of sparse arrays
+- Use `Record<string, number>` for DOM code-to-scancode maps instead of array-with-string-keys
+- Scancode maps use computed property keys (`['A'.charCodeAt(0)]`) for readability
+- Debug flags are mutable `let` exports with setter functions (setDebug, etc.) for controlled mutation
+- Guard `alert()` and `navigator` access with typeof checks for SSR safety
 - Use ES6 classes instead of prototypal inheritance for all protocol types and messages
 - `noUncheckedIndexedAccess` is on: use `.push()` or local variables instead of `arr[i] = new X(); arr[i].method()`
 - Use factory/registration pattern to break circular dependencies between protocol modules (e.g., SpiceQuic in spicetype.ts)
@@ -14,6 +19,23 @@ Started: Tue Feb 17 19:37:24 IST 2026
 
 ---
 
+## Tue Feb 17 2026 - US-005 (Utility functions and debug infrastructure)
+- Converted src/utils.js to src/utils/debug.ts with all debug flags, buffer utilities, scancode mapping, and media debug helpers
+- Converted src/atKeynames.js to src/utils/atKeynames.ts with `as const` KeyNames object and KeyName/Scancode type exports
+- Converted src/code_to_scancode.js to src/utils/codeToScancode.ts as typed `Record<string, number>` instead of sparse array
+- Files created: src/utils/debug.ts, src/utils/atKeynames.ts, src/utils/codeToScancode.ts
+- Files removed: src/utils/.gitkeep
+- No `any` types in code
+- Typecheck and build pass
+- **Learnings for future iterations:**
+  - The original code_to_scancode.js uses array-with-string-keys which is an anti-pattern; `Record<string, number>` is the clean TS equivalent
+  - The original common_scanmap uses sparse arrays indexed by charCode; `Record<number, number>` with computed property keys is cleaner
+  - `String.fromCharCode.apply(null, new Uint16Array(buf))` is not safe for large buffers; use iterative approach instead
+  - Debug flags must be `let` exports with setter functions since ES module exports are read-only bindings from importer side
+  - SourceBuffer uses lowercase `timestampOffset` (not `timeStampOffset`) — the original JS had a bug that was silently ignored
+  - The original dump_media_element had a bug: `"|ended " + m.error` should be `"|ended " + m.ended` — fixed in conversion
+  - Guard browser globals (`alert`, `navigator`) with typeof checks for SSR safety in the React migration context
+---
 ## Tue Feb 17 2026 - US-002 (Protocol enums and constants)
 - Converted all ~350 constants from src/enums.js to TypeScript in src/protocol/enums.ts
 - Constants organized into `as const` objects by subsystem:
