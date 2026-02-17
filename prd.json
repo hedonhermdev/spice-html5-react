@@ -456,7 +456,7 @@
         "Verify in browser using dev-browser skill"
       ],
       "priority": 28,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-027 (protocol layer complete)."
     },
     {

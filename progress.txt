@@ -425,3 +425,53 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - Typecheck and build pass
 ---
 
+## Wed Feb 18 2026 - US-028 (React SpiceDisplay component)
+- **Status:** PASS
+- **Files created:** src/components/SpiceDisplay.tsx
+- **What was done:**
+  - Created SpiceDisplay React component with forwardRef for imperative access
+  - **Props interfaces:**
+    - SpiceConnectionProps: host, port, password, token, scheme ("ws"|"wss"), path
+    - SpiceDisplayOptions: scale, resize, fitContainer
+    - SpiceFeatureToggles: enableKeyboard, enableMouse, enableClipboard, enableFileTransfer, enableAudio (all default true)
+    - SpiceAudioProps: volume, muted
+    - SpiceEventCallbacks: onConnect, onDisconnect, onError, onResize, onClipboard, onFileTransferProgress, onFileTransferComplete, onPortData
+    - SpiceDisplayProps: combines all above + className + style
+  - **SpiceDisplayHandle (imperative ref):**
+    - sendCtrlAltDel(): delegates to SpiceInputsConn
+    - disconnect(): stops connection and cleans up
+    - reconnect(): disconnects then reconnects with current props
+    - getConnection(): returns SpiceMainConn | null
+  - **Connection lifecycle:**
+    - useEffect for connect/disconnect tied to connection props
+    - Stable callback refs to avoid unnecessary reconnections on callback identity changes
+    - Unique screenId per instance for multi-display support
+    - Token cookie set before connection if provided
+    - SSR guard (typeof document check) in connect()
+  - **Input event wiring:**
+    - Separate useEffect for keyboard/mouse event listeners on the screen div
+    - All handlers delegate to SpiceInputsConn methods (handleKeyDown, handleKeyUp, handleMouseMove, handleMouseDown, handleMouseUp, handleMouseWheel, handleContextMenu)
+    - Event listeners typed as Event, cast to specific event types at call site
+    - Keyboard events on the screen div (tabIndex=0 for focusability)
+  - **Agent-connected callbacks:**
+    - onSurface callback on DisplayConn triggers onResize
+    - File transfer drag/drop wired to container div
+    - Port data callbacks wired to port channels
+    - Clipboard callback wired to main conn
+    - resizeHelper + observeContainerResize for fitContainer mode
+  - **Cleanup:**
+    - cleanupRef accumulates cleanup functions (observer, drag/drop listeners)
+    - disconnect() calls all cleanup then stops connection
+    - Unmount effect calls disconnect
+  - **Render:**
+    - Outer div (containerRef) with position:relative, overflow:hidden
+    - Inner div (screenRef) with id=screenId, tabIndex=0, outline:none for canvas hosting
+  - No `any` types
+  - Typecheck and build pass
+- **Learnings for future iterations:**
+  - screenId is auto-generated per instance to support multiple SpiceDisplay components on one page
+  - Callback refs pattern avoids reconnection when only callbacks change
+  - Event listeners use Event type and cast to specific types to satisfy addEventListener's type requirements
+  - The display channel creates canvas elements and appends them to the element matching parent.screenId
+---
+
