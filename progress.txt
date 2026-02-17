@@ -366,4 +366,23 @@ Started: Tue Feb 17 19:37:24 IST 2026
   - The original used `window.spice_connection` global; TS version passes connection explicitly
 ---
 
+## US-025: Resize module
+- **Status:** PASS
+- **Commit:** 2ee97f7 feat: [US-025] - Resize module
+- **Files created:** src/protocol/resize.ts
+- **What was done:**
+  - resizeHelper(): computes available width/height from screen element and window, rounds to multiple of 8, calls resizeWindow()
+  - SpiceResizeHandler class: debounced resize handling with configurable delay (default 200ms)
+  - observeContainerResize(): ResizeObserver-based container monitoring, returns cleanup function
+  - ResizableConnection interface: avoids circular imports with main.ts
+  - Uses `setTimeout`/`clearTimeout` (not `window.setTimeout`) for SSR safety
+  - `ReturnType<typeof setTimeout>` for timer type (works in both Node and browser)
+  - Arrow function `handleResize` property for proper `this` binding when used as event listener
+  - SSR guards: `typeof document`, `typeof window`, `typeof ResizeObserver`
+- **Learnings for future iterations:**
+  - Use `ReturnType<typeof setTimeout>` not `number` for timer IDs — works cross-platform
+  - ResizeObserver may not exist in older browsers or SSR — guard with typeof check
+  - Xorg requires width and height be multiples of 8
+---
+
 
