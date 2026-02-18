@@ -1,5 +1,5 @@
 {
-  "name": "@anthropic/spice-html5-react",
+  "name": "spice-html5-react",
   "version": "0.1.0",
   "description": "React + TypeScript SPICE protocol client component library",
   "main": "dist/index.cjs",
@@ -40,7 +40,7 @@
   ],
   "homepage": "https://www.spice-space.org",
   "author": "SPICE Project <spice-devel@lists.freedesktop.org> (https://www.spice-space.org)",
-  "license": "LGPL-3.0-or-later",
+
   "peerDependencies": {
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0"
