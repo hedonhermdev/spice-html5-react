@@ -1,3 +1,7 @@
+### Note For Humans
+
+This project is full AI-slop, part of my vibe-coding experiments. Any code here is not tested or anything. I know nothing about how SPICE works or how to write React code. Not intended for use in production OR dev environments. 
+
 # spice-html5-react
 
 A React + TypeScript client library for the [SPICE](https://www.spice-space.org) remote desktop protocol. Connects to SPICE servers over WebSocket (via [websockify](https://github.com/novnc/websockify)) and renders the remote display in a browser.
